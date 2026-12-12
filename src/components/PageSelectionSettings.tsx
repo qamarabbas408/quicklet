@@ -178,7 +178,7 @@ export function PageSelectionSettings({
           {isPlanning ? "Checking selection…" : "Choose output"}
         </button>
 
-        <div className="flex items-center justify-between text-[10px]">
+        <div className="confirmation-footer flex items-center justify-between text-[10px]">
           <button
             type="button"
             className="text-white/45 transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/30"

@@ -7,6 +7,7 @@ import { CompressionSettings } from "./CompressionSettings";
 import { FileConfirmation } from "./FileConfirmation";
 import { ImageCompressionSettings } from "./ImageCompressionSettings";
 import { ImageFormatSettings } from "./ImageFormatSettings";
+import { ImageResizeSettings } from "./ImageResizeSettings";
 import { OutputPanel } from "./OutputPanel";
 import { PageSelectionSettings } from "./PageSelectionSettings";
 import { RotatePreview } from "./RotatePreview";
@@ -21,6 +22,12 @@ import type {
   ImageBackground,
   ImageCompressionSourceInfo,
   ImageFormat,
+  CropAlignment,
+  ImageResizeSourceInfo,
+  ResizeFilter,
+  ResizeMode,
+  ResizePlan,
+  ResizePreset,
   ImageSourceInfo,
   OperationProgress,
   OutputDirectoryInfo,
@@ -36,6 +43,7 @@ import type {
 } from "../lib/actions";
 import { IMAGE_BACKGROUNDS } from "../lib/actions";
 import { APP_NAME, IS_TAURI } from "../lib/constants";
+import { derivedHeight, derivedWidth, parseDimension, percentageDimensions } from "../lib/resize";
 import type { InputSelection } from "../lib/input";
 
 type Stage =
@@ -48,6 +56,7 @@ type Stage =
   | "compression"
   | "image"
   | "image-compress"
+  | "image-resize"
   | "pages"
   | "preview"
   | "output";
@@ -107,6 +116,24 @@ export function MenuWindow() {
   const [imageCompressionSource, setImageCompressionSource] =
     useState<ImageCompressionSourceInfo | null>(null);
   const [imageCompressionQuality, setImageCompressionQuality] = useState(85);
+  const [isInspectingImageResize, setIsInspectingImageResize] = useState(false);
+  const [imageResizeSource, setImageResizeSource] =
+    useState<ImageResizeSourceInfo | null>(null);
+  const [imageResizeMode, setImageResizeMode] = useState<ResizeMode>("fit");
+  const [imageResizeFilter, setImageResizeFilter] =
+    useState<ResizeFilter>("lanczos3");
+  const [imageResizeWidth, setImageResizeWidth] = useState("");
+  const [imageResizeHeight, setImageResizeHeight] = useState("");
+  const [imageResizeKeepAspect, setImageResizeKeepAspect] = useState(true);
+  const [imageResizeCropAlignment, setImageResizeCropAlignment] =
+    useState<CropAlignment>("center");
+  const [imageResizePreset, setImageResizePreset] =
+    useState<ResizePreset>("custom");
+  const [imageResizePlan, setImageResizePlan] = useState<ResizePlan | null>(null);
+  const [imageResizePlanError, setImageResizePlanError] = useState<string | null>(
+    null,
+  );
+  const [isPlanningResize, setIsPlanningResize] = useState(false);
   const [isInspectingPages, setIsInspectingPages] = useState(false);
   const [pageSource, setPageSource] = useState<PageSourceInfo | null>(null);
   const [pageSelection, setPageSelection] = useState("");
@@ -163,6 +190,18 @@ export function MenuWindow() {
     setIsInspectingImageCompression(false);
     setImageCompressionSource(null);
     setImageCompressionQuality(85);
+    setIsInspectingImageResize(false);
+    setImageResizeSource(null);
+    setImageResizeMode("fit");
+    setImageResizeFilter("lanczos3");
+    setImageResizeWidth("");
+    setImageResizeHeight("");
+    setImageResizeKeepAspect(true);
+    setImageResizeCropAlignment("center");
+    setImageResizePreset("custom");
+    setImageResizePlan(null);
+    setImageResizePlanError(null);
+    setIsPlanningResize(false);
     setIsInspectingPages(false);
     setPageSource(null);
     setPageSelection("");
@@ -451,6 +490,195 @@ export function MenuWindow() {
       setIsInspectingImageCompression(false);
     }
   }, [isInspectingImageCompression]);
+
+  const beginImageResizeSetup = useCallback(async () => {
+    if (isInspectingImageResize) return;
+
+    setIsInspectingImageResize(true);
+    setPickerError(null);
+    setImageResizeSource(null);
+    setImageResizePlan(null);
+    setImageResizePlanError(null);
+
+    try {
+      const before = await invoke<InputSelection>("get_input");
+      const source = await invoke<ImageResizeSourceInfo>(
+        "inspect_image_resize_source",
+      );
+      const after = await invoke<InputSelection>("get_input");
+
+      if (
+        after.files.length !== 1 ||
+        before.files[0]?.id !== after.files[0]?.id
+      ) {
+        setInputSelection(after);
+        setStage("input");
+        return;
+      }
+
+      setImageResizeSource(source);
+      setImageResizeMode("fit");
+      setImageResizeFilter("lanczos3");
+      setImageResizeWidth(String(source.effectiveWidth));
+      setImageResizeHeight(String(source.effectiveHeight));
+      setImageResizeKeepAspect(true);
+      setImageResizeCropAlignment("center");
+      setImageResizePreset("custom");
+      setImageResizePlan(null);
+      setImageResizePlanError(null);
+      setOutputInfo(null);
+      setOutputError(null);
+      setConversionResult(null);
+      setConversionError(null);
+      setResultActionError(null);
+      setStage("image-resize");
+    } catch (error) {
+      setPickerError(String(error));
+    } finally {
+      setIsInspectingImageResize(false);
+    }
+  }, [isInspectingImageResize]);
+
+  useEffect(() => {
+    if (stage !== "image-resize" || imageResizeSource === null) return;
+
+    const width = parseDimension(imageResizeWidth);
+    const height = parseDimension(imageResizeHeight);
+    const invalidWidth =
+      imageResizeWidth.trim() !== "" && width === null;
+    const invalidHeight =
+      imageResizeHeight.trim() !== "" && height === null;
+    if (invalidWidth || invalidHeight) {
+      setImageResizePlan(null);
+      setImageResizePlanError("Enter positive whole-number dimensions.");
+      setIsPlanningResize(false);
+      return;
+    }
+
+    let disposed = false;
+    setIsPlanningResize(true);
+    setImageResizePlanError(null);
+    const timer = window.setTimeout(() => {
+      void invoke<ResizePlan>("plan_image_resize", {
+        options: {
+          mode: imageResizeMode,
+          filter: imageResizeFilter,
+          width,
+          height,
+          keepAspect: imageResizeKeepAspect,
+          cropAlignment: imageResizeCropAlignment,
+        },
+      })
+        .then((plan) => {
+          if (disposed) return;
+          setImageResizePlan(plan);
+          setImageResizePlanError(null);
+        })
+        .catch((error) => {
+          if (disposed) return;
+          setImageResizePlan(null);
+          setImageResizePlanError(String(error));
+        })
+        .finally(() => {
+          if (!disposed) setIsPlanningResize(false);
+        });
+    }, 180);
+
+    return () => {
+      disposed = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    stage,
+    imageResizeSource,
+    imageResizeMode,
+    imageResizeFilter,
+    imageResizeWidth,
+    imageResizeHeight,
+    imageResizeKeepAspect,
+    imageResizeCropAlignment,
+  ]);
+
+  const updateResizeWidth = (value: string) => {
+    setImageResizePreset("custom");
+    setImageResizeWidth(value);
+    const width = parseDimension(value);
+    if (imageResizeSource && imageResizeKeepAspect && width !== null) {
+      setImageResizeHeight(
+        String(
+          derivedHeight(
+            imageResizeSource.effectiveWidth,
+            imageResizeSource.effectiveHeight,
+            width,
+          ),
+        ),
+      );
+    }
+  };
+
+  const updateResizeHeight = (value: string) => {
+    setImageResizePreset("custom");
+    setImageResizeHeight(value);
+    const height = parseDimension(value);
+    if (imageResizeSource && imageResizeKeepAspect && height !== null) {
+      setImageResizeWidth(
+        String(
+          derivedWidth(
+            imageResizeSource.effectiveWidth,
+            imageResizeSource.effectiveHeight,
+            height,
+          ),
+        ),
+      );
+    }
+  };
+
+  const updateResizeKeepAspect = (keepAspect: boolean) => {
+    setImageResizeKeepAspect(keepAspect);
+    if (!keepAspect || !imageResizeSource) return;
+    const width = parseDimension(imageResizeWidth);
+    const height = parseDimension(imageResizeHeight);
+    if (width !== null) {
+      setImageResizeHeight(
+        String(
+          derivedHeight(
+            imageResizeSource.effectiveWidth,
+            imageResizeSource.effectiveHeight,
+            width,
+          ),
+        ),
+      );
+    } else if (height !== null) {
+      setImageResizeWidth(
+        String(
+          derivedWidth(
+            imageResizeSource.effectiveWidth,
+            imageResizeSource.effectiveHeight,
+            height,
+          ),
+        ),
+      );
+    }
+  };
+
+  const updateResizePreset = (preset: ResizePreset) => {
+    setImageResizePreset(preset);
+    if (preset === "custom" || !imageResizeSource) return;
+    const dimensions = percentageDimensions(
+      imageResizeSource.effectiveWidth,
+      imageResizeSource.effectiveHeight,
+      Number(preset),
+    );
+    setImageResizeWidth(String(dimensions.width));
+    setImageResizeHeight(String(dimensions.height));
+  };
+
+  const updateResizeMode = (mode: ResizeMode) => {
+    setImageResizeMode(mode);
+    if (mode === "stretch") {
+      setImageResizeKeepAspect(false);
+    }
+  };
 
   const beginPageSelectionSetup = useCallback(async () => {
     if (isInspectingPages) return;
@@ -870,6 +1098,17 @@ export function MenuWindow() {
         result = await invoke<ConversionResult>("compress_image", {
           quality: isJpeg ? imageCompressionQuality : null,
         });
+      } else if (selectedOperation?.id === "images.resize") {
+        result = await invoke<ConversionResult>("resize_image", {
+          options: {
+            mode: imageResizeMode,
+            filter: imageResizeFilter,
+            width: parseDimension(imageResizeWidth),
+            height: parseDimension(imageResizeHeight),
+            keepAspect: imageResizeKeepAspect,
+            cropAlignment: imageResizeCropAlignment,
+          },
+        });
       } else if (selectedOperation?.id === "pdf.rotate_pages") {
         const changes = Object.entries(rotateTurns).map(([page, turns]) => ({
           page: Number(page),
@@ -953,6 +1192,8 @@ export function MenuWindow() {
       setStage("image");
     } else if (selectedOperation?.id === "images.compress") {
       setStage("image-compress");
+    } else if (selectedOperation?.id === "images.resize") {
+      setStage("image-resize");
     } else if (selectedOperation?.id === "pdf.rotate_pages") {
       setOutputInfo(null);
       setOutputError(null);
@@ -1044,6 +1285,10 @@ export function MenuWindow() {
     stage === "image-compress" &&
     selectedOperation !== null &&
     imageCompressionSource !== null;
+  const showImageResize =
+    stage === "image-resize" &&
+    selectedOperation !== null &&
+    imageResizeSource !== null;
   const showOutput =
     stage === "output" && selectedOperation !== null && inputSelection !== null;
   const isSplit = selectedOperation?.id === "pdf.split";
@@ -1051,6 +1296,7 @@ export function MenuWindow() {
   const isCompress = selectedOperation?.id === "pdf.compress";
   const isImageConvert = selectedOperation?.id === "images.convert_format";
   const isImageCompress = selectedOperation?.id === "images.compress";
+  const isImageResize = selectedOperation?.id === "images.resize";
   const isExtractPages = selectedOperation?.id === "pdf.extract_pages";
   const isDeletePages = selectedOperation?.id === "pdf.delete_pages";
   const isRotate = selectedOperation?.id === "pdf.rotate_pages";
@@ -1071,12 +1317,16 @@ export function MenuWindow() {
           ? "image"
           : isImageCompress
             ? "image"
-            : "images";
+            : isImageResize
+              ? "image"
+              : "images";
   const continueLabel = isImageConvert
     ? "Choose format"
     : isImageCompress
       ? "Compression settings"
-      : isSplit
+      : isImageResize
+        ? "Resize settings"
+        : isSplit
     ? "Configure split"
     : isCompress
       ? "Choose preset"
@@ -1126,7 +1376,9 @@ export function MenuWindow() {
                       ? isInspectingImage
                       : isImageCompress
                         ? isInspectingImageCompression
-                        : false
+                        : isImageResize
+                          ? isInspectingImageResize
+                          : false
           }
           isPicking={isPicking}
           isDropMode={isDropMode}
@@ -1149,6 +1401,8 @@ export function MenuWindow() {
               void beginImageSetup();
             } else if (isImageCompress) {
               void beginImageCompressionSetup();
+            } else if (isImageResize) {
+              void beginImageResizeSetup();
             } else if (isPageSelection) {
               void beginPageSelectionSetup();
             } else if (isRotate) {
@@ -1235,6 +1489,31 @@ export function MenuWindow() {
           onContinue={() => setStage("output")}
           onDismiss={dismiss}
         />
+      ) : showImageResize ? (
+        <ImageResizeSettings
+          source={imageResizeSource}
+          mode={imageResizeMode}
+          filter={imageResizeFilter}
+          width={imageResizeWidth}
+          height={imageResizeHeight}
+          keepAspect={imageResizeKeepAspect}
+          cropAlignment={imageResizeCropAlignment}
+          preset={imageResizePreset}
+          plan={imageResizePlan}
+          planError={imageResizePlanError}
+          isPlanning={isPlanningResize}
+          categoryIcon={selectedAction?.icon}
+          onModeChange={updateResizeMode}
+          onFilterChange={setImageResizeFilter}
+          onWidthChange={updateResizeWidth}
+          onHeightChange={updateResizeHeight}
+          onKeepAspectChange={updateResizeKeepAspect}
+          onPresetChange={updateResizePreset}
+          onCropAlignmentChange={setImageResizeCropAlignment}
+          onBack={() => setStage("input")}
+          onContinue={() => setStage("output")}
+          onDismiss={dismiss}
+        />
       ) : showCompression ? (
         <CompressionSettings
           source={compressSource}
@@ -1301,12 +1580,15 @@ export function MenuWindow() {
           isCompress={isCompress}
           isImageConvert={isImageConvert}
           isImageCompress={isImageCompress}
+          isImageResize={isImageResize}
           imageSource={imageSource}
           imageFormat={imageFormat}
           imageQuality={imageQuality}
           imageBackground={imageBackground}
           imageCompressionSource={imageCompressionSource}
           imageCompressionQuality={imageCompressionQuality}
+          imageResizeSource={imageResizeSource}
+          imageResizePlan={imageResizePlan}
           compressionPreset={compressionPreset}
           compressSource={compressSource}
           pageSelectionMode={pageSelectionMode}

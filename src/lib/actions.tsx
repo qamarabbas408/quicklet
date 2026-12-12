@@ -157,6 +157,7 @@ export type ConversionResult = {
   compression?: CompressionReport;
   image?: ConversionImage;
   imageCompression?: ImageCompressionReport;
+  imageResize?: ImageResizeReport;
 };
 
 export type OperationProgressStatus =
@@ -269,5 +270,91 @@ export type ImageCompressionReport = {
   status: "reduced" | "no-reduction";
   hadAlpha: boolean;
   jpegQuality: number | null;
+  metadata: ImageMetadataSummary;
+};
+
+export type ResizeMode = "fit" | "crop" | "stretch";
+export type ResizeFilter =
+  | "nearest"
+  | "triangle"
+  | "catmull-rom"
+  | "gaussian"
+  | "lanczos3";
+export type ResizePreset = "25" | "50" | "75" | "custom";
+
+export type CropAlignment =
+  | "top-left"
+  | "top"
+  | "top-right"
+  | "left"
+  | "center"
+  | "right"
+  | "bottom-left"
+  | "bottom"
+  | "bottom-right";
+
+export type ResizeOptions = {
+  mode: ResizeMode;
+  filter: ResizeFilter;
+  width: number | null;
+  height: number | null;
+  keepAspect: boolean;
+  cropAlignment: CropAlignment;
+};
+
+export type CropRect = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+
+export type ResizePlan = {
+  mode: ResizeMode;
+  filter: ResizeFilter;
+  sourceWidth: number;
+  sourceHeight: number;
+  targetWidth: number;
+  targetHeight: number;
+  resizedWidth: number;
+  resizedHeight: number;
+  outputWidth: number;
+  outputHeight: number;
+  crop: CropRect | null;
+  requiresResampling: boolean;
+  estimatedWorkingBytes: number;
+};
+
+export type ImageResizeSourceInfo = {
+  name: string;
+  format: ImageFormat;
+  formatLabel: string;
+  width: number;
+  height: number;
+  effectiveWidth: number;
+  effectiveHeight: number;
+  bytes: number;
+  hasAlpha: boolean;
+  orientation: number;
+  metadata: ImageMetadataSummary;
+  maxInputBytes: number;
+  maxDimension: number;
+  maxPixels: number;
+  workingSetLimit: number;
+  jpegQuality: number;
+};
+
+export type ImageResizeReport = {
+  format: ImageFormat;
+  formatLabel: string;
+  sourceWidth: number;
+  sourceHeight: number;
+  outputWidth: number;
+  outputHeight: number;
+  outputBytes: number;
+  mode: string;
+  filter: string;
+  orientationApplied: boolean;
+  noOp: boolean;
   metadata: ImageMetadataSummary;
 };
