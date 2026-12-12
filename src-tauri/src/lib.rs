@@ -1935,13 +1935,6 @@ fn category_actions(category_id: &str) -> Vec<ActionInfo> {
                 Some("images"),
             ),
             action(
-                "images.combine_to_pdf",
-                "Combine images into one PDF",
-                "Merge images into a single PDF",
-                false,
-                Some("images"),
-            ),
-            action(
                 "images.convert_format",
                 "Convert Image",
                 "Convert between PNG, JPEG, and WebP",
@@ -2747,7 +2740,7 @@ mod tests {
                 "images.resize"
             ]
         );
-        assert!(actions.iter().any(|action| !action.enabled));
+        assert!(actions.iter().all(|action| action.enabled));
         for id in ["images.convert_format", "images.compress", "images.resize"] {
             assert_eq!(super::max_files_for_action(id), 1);
             assert_eq!(
