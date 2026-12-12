@@ -66,6 +66,24 @@ pub fn image_compression_output_name(
     )
 }
 
+/// `photo.png` resized becomes
+/// `Quicklet-Resize-photo-YYYYMMDD-HHMMSS.png`.
+pub fn image_resize_output_name(
+    source: &std::path::Path,
+    extension: &str,
+    now: DateTime<Local>,
+) -> String {
+    let stem = source
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let stem = sanitize_stem(&stem, "Image", false);
+    format!(
+        "Quicklet-Resize-{stem}-{}.{extension}",
+        format_timestamp(now)
+    )
+}
+
 pub fn split_output_name(stem: &str, start: usize, end: usize) -> String {
     let stem = sanitize_source_stem(stem);
     if start == end {
@@ -256,6 +274,25 @@ mod tests {
         assert_eq!(
             image_compression_output_name(Path::new(""), "webp", now),
             "Quicklet-Compress-Image-20261024-153045.webp"
+        );
+    }
+
+    #[test]
+    fn image_resize_output_name_uses_action_source_and_timestamp() {
+        use std::path::Path;
+
+        let now = fixed_time();
+        assert_eq!(
+            image_resize_output_name(Path::new("/tmp/photo.png"), "png", now),
+            "Quicklet-Resize-photo-20261024-153045.png"
+        );
+        assert_eq!(
+            image_resize_output_name(Path::new("photo.jpeg"), "jpeg", now),
+            "Quicklet-Resize-photo-20261024-153045.jpeg"
+        );
+        assert_eq!(
+            image_resize_output_name(Path::new(""), "webp", now),
+            "Quicklet-Resize-Image-20261024-153045.webp"
         );
     }
 

@@ -1,6 +1,8 @@
 pub mod compress;
 pub mod image_compression;
 pub mod image_conversion;
+pub mod image_metadata;
+pub mod image_resize;
 pub mod merge;
 pub mod naming;
 pub mod operation;
@@ -112,6 +114,25 @@ struct ConversionResult {
     image: Option<ConversionImage>,
     #[serde(skip_serializing_if = "Option::is_none")]
     image_compression: Option<ImageCompressionReport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    image_resize: Option<ImageResizeReport>,
+}
+
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ImageResizeReport {
+    format: String,
+    format_label: String,
+    source_width: u32,
+    source_height: u32,
+    output_width: u32,
+    output_height: u32,
+    output_bytes: u64,
+    mode: String,
+    filter: String,
+    orientation_applied: bool,
+    no_op: bool,
+    metadata: image_metadata::ImageMetadataSummary,
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -128,7 +149,7 @@ struct ImageCompressionReport {
     status: String,
     had_alpha: bool,
     jpeg_quality: Option<u8>,
-    metadata: image_compression::ImageMetadataSummary,
+    metadata: image_metadata::ImageMetadataSummary,
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -154,6 +175,27 @@ struct ImageFormatOption {
 
 #[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
+struct ImageResizeSourceInfo {
+    name: String,
+    format: String,
+    format_label: String,
+    width: u32,
+    height: u32,
+    effective_width: u32,
+    effective_height: u32,
+    bytes: u64,
+    has_alpha: bool,
+    orientation: u8,
+    metadata: image_metadata::ImageMetadataSummary,
+    max_input_bytes: u64,
+    max_dimension: u32,
+    max_pixels: u64,
+    working_set_limit: u64,
+    jpeg_quality: u8,
+}
+
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 struct ImageCompressionSourceInfo {
     name: String,
     format: String,
@@ -163,7 +205,7 @@ struct ImageCompressionSourceInfo {
     bytes: u64,
     has_alpha: bool,
     orientation: u8,
-    metadata: image_compression::ImageMetadataSummary,
+    metadata: image_metadata::ImageMetadataSummary,
     default_jpeg_quality: u8,
     max_input_bytes: u64,
     max_dimension: u32,
@@ -282,6 +324,7 @@ fn file_result(output: &Path, pages: usize, bytes_written: u64) -> ConversionRes
         compression: None,
         image: None,
         image_compression: None,
+        image_resize: None,
     }
 }
 
@@ -683,6 +726,18 @@ async fn choose_output(
             extension.to_string(),
             naming::image_compression_output_name(&files[0].path, extension, Local::now()),
         )
+    } else if action_id == "images.resize" {
+        let (label, extensions, extension) =
+            compression_output_spec(files[0].extension.as_deref()).ok_or_else(|| {
+                "Resizing supports PNG, JPEG, and WebP images only.".to_string()
+            })?;
+        (
+            "Save resized image",
+            label,
+            extensions,
+            extension.to_string(),
+            naming::image_resize_output_name(&files[0].path, extension, Local::now()),
+        )
     } else {
         let compression_preset = if action_id == "pdf.compress" {
             let preset = preset
@@ -933,6 +988,7 @@ async fn split_pdf(
         compression: None,
         image: None,
         image_compression: None,
+        image_resize: None,
     })
 }
 
@@ -1335,6 +1391,113 @@ async fn compress_image(app: AppHandle, quality: Option<u8>) -> Result<Conversio
 }
 
 #[tauri::command]
+async fn inspect_image_resize_source(app: AppHandle) -> Result<ImageResizeSourceInfo, String> {
+    let path = single_input_path(&app, "images.resize", "Select exactly one image.")?;
+    let task_path = path.clone();
+
+    let source =
+        tauri::async_runtime::spawn_blocking(move || image_resize::inspect_image(&task_path))
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())?;
+
+    Ok(ImageResizeSourceInfo {
+        name: file_name_and_directory(&path).0,
+        format: source.format.id().to_string(),
+        format_label: source.format.label().to_string(),
+        width: source.width,
+        height: source.height,
+        effective_width: source.effective_width,
+        effective_height: source.effective_height,
+        bytes: source.bytes,
+        has_alpha: source.has_alpha,
+        orientation: source.orientation,
+        metadata: source.metadata,
+        max_input_bytes: image_conversion::MAX_INPUT_BYTES,
+        max_dimension: image_conversion::MAX_DIMENSION,
+        max_pixels: image_conversion::MAX_PIXELS,
+        working_set_limit: image_resize::MAX_RESIZE_WORKING_BYTES,
+        jpeg_quality: image_resize::JPEG_RESIZE_QUALITY,
+    })
+}
+
+#[tauri::command]
+async fn plan_image_resize(
+    app: AppHandle,
+    options: image_resize::ResizeOptions,
+) -> Result<image_resize::ResizePlan, String> {
+    let path = single_input_path(&app, "images.resize", "Select exactly one image.")?;
+    let task_path = path.clone();
+
+    let source =
+        tauri::async_runtime::spawn_blocking(move || image_resize::inspect_image(&task_path))
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())?;
+    let memory = image_resize::ResizeMemory {
+        source_bytes: source.decoded_bytes,
+        source_bytes_per_pixel: source.bytes_per_pixel,
+        orientation_copy_bytes: if source.orientation >= 5 {
+            source.decoded_bytes
+        } else {
+            0
+        },
+    };
+    image_resize::plan_resize_with_memory(
+        source.effective_width,
+        source.effective_height,
+        memory,
+        options,
+    )
+    .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn resize_image(
+    app: AppHandle,
+    options: image_resize::ResizeOptions,
+) -> Result<ConversionResult, String> {
+    let path = single_input_path(&app, "images.resize", "Select exactly one image.")?;
+    let output = selected_output(&app.state::<InputState>())?;
+    let task_output = output.clone();
+
+    let outcome = run_operation(
+        &app,
+        "images.resize",
+        "Image resize",
+        OperationTarget::File(output.clone()),
+        move |progress| {
+            image_resize::resize_image_with_progress(
+                &path,
+                &task_output,
+                options,
+                true,
+                progress,
+            )
+        },
+    )
+    .await?;
+
+    Ok(ConversionResult {
+        image_resize: Some(ImageResizeReport {
+            format: outcome.format.id().to_string(),
+            format_label: outcome.format.label().to_string(),
+            source_width: outcome.source_width,
+            source_height: outcome.source_height,
+            output_width: outcome.output_width,
+            output_height: outcome.output_height,
+            output_bytes: outcome.output_bytes,
+            mode: outcome.mode.label().to_string(),
+            filter: outcome.filter.label().to_string(),
+            orientation_applied: outcome.orientation_applied,
+            no_op: outcome.no_op,
+            metadata: outcome.metadata,
+        }),
+        ..file_result(&output, 1, outcome.output_bytes)
+    })
+}
+
+#[tauri::command]
 async fn inspect_rotate_source(app: AppHandle) -> Result<RotateSourceInfo, String> {
     let path = single_input_path(&app, "pdf.rotate_pages", "Select exactly one PDF.")?;
     let task_path = path.clone();
@@ -1713,6 +1876,7 @@ fn max_files_for_action(action_id: &str) -> usize {
         action_id,
         "images.convert_format"
             | "images.compress"
+            | "images.resize"
             | "pdf.split"
             | "pdf.compress"
             | "pdf.extract_pages"
@@ -1728,7 +1892,7 @@ fn max_files_for_action(action_id: &str) -> usize {
 fn action_input_kind(action_id: &str) -> Option<&'static str> {
     match action_id {
         "images.convert_to_pdf" => Some("images"),
-        "images.convert_format" | "images.compress" => Some("image"),
+        "images.convert_format" | "images.compress" | "images.resize" => Some("image"),
         "pdf.merge" | "pdf.split" | "pdf.compress" | "pdf.extract_pages" | "pdf.delete_pages"
         | "pdf.rotate_pages" => Some("pdf"),
         _ => None,
@@ -1792,10 +1956,10 @@ fn category_actions(category_id: &str) -> Vec<ActionInfo> {
                 Some("image"),
             ),
             action(
-                "images.resize_compress",
+                "images.resize",
                 "Resize Image",
-                "Change image dimensions",
-                false,
+                "Change image dimensions with fit, crop, or stretch",
+                true,
                 Some("image"),
             ),
         ],
@@ -2307,6 +2471,9 @@ pub fn run() {
             convert_image,
             inspect_image_compression_source,
             compress_image,
+            inspect_image_resize_source,
+            plan_image_resize,
+            resize_image,
             inspect_rotate_source,
             rotate_pages,
             render_pdf_thumbnails,
@@ -2576,11 +2743,12 @@ mod tests {
             [
                 "images.convert_to_pdf",
                 "images.convert_format",
-                "images.compress"
+                "images.compress",
+                "images.resize"
             ]
         );
         assert!(actions.iter().any(|action| !action.enabled));
-        for id in ["images.convert_format", "images.compress"] {
+        for id in ["images.convert_format", "images.compress", "images.resize"] {
             assert_eq!(super::max_files_for_action(id), 1);
             assert_eq!(
                 super::filter_for_action(id),

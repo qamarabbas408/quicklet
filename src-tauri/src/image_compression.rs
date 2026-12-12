@@ -20,10 +20,12 @@ use image::{DynamicImage, ExtendedColorType, ImageDecoder, ImageEncoder, ImageRe
 use tempfile::NamedTempFile;
 
 use crate::image_conversion::{self, DEFAULT_JPEG_QUALITY, ImageConversionError, ImageFormat};
+use crate::image_metadata::{
+    ImageMetadata, ImageMetadataError, ImageMetadataSummary, apply_metadata, capture_metadata,
+};
 use crate::progress::{self, Progress};
 
 pub const DEFAULT_COMPRESSION_JPEG_QUALITY: u8 = DEFAULT_JPEG_QUALITY;
-pub const MAX_PRESERVED_METADATA_BYTES: usize = 16 * 1024 * 1024;
 const COPY_CHUNK_BYTES: usize = 64 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
@@ -31,37 +33,6 @@ const COPY_CHUNK_BYTES: usize = 64 * 1024;
 pub enum CompressionStatus {
     Reduced,
     NoReduction,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ImageMetadata {
-    pub icc: Option<Vec<u8>>,
-    pub exif: Option<Vec<u8>>,
-    pub has_xmp: bool,
-    pub has_iptc: bool,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ImageMetadataSummary {
-    pub has_icc: bool,
-    pub has_exif: bool,
-    pub has_xmp: bool,
-    pub has_iptc: bool,
-    pub preserved_bytes: usize,
-}
-
-impl ImageMetadata {
-    fn summary(&self) -> ImageMetadataSummary {
-        ImageMetadataSummary {
-            has_icc: self.icc.is_some(),
-            has_exif: self.exif.is_some(),
-            has_xmp: self.has_xmp,
-            has_iptc: self.has_iptc,
-            preserved_bytes: self.icc.as_ref().map_or(0, Vec::len)
-                + self.exif.as_ref().map_or(0, Vec::len),
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -199,6 +170,16 @@ impl From<ImageConversionError> for ImageCompressionError {
     }
 }
 
+impl From<ImageMetadataError> for ImageCompressionError {
+    fn from(error: ImageMetadataError) -> Self {
+        match error {
+            ImageMetadataError::Read { path, reason } => Self::MetadataRead { path, reason },
+            ImageMetadataError::TooLarge { bytes, max } => Self::MetadataTooLarge { bytes, max },
+            ImageMetadataError::Write { reason } => Self::MetadataWrite { reason },
+        }
+    }
+}
+
 impl From<progress::Cancelled> for ImageCompressionError {
     fn from(_: progress::Cancelled) -> Self {
         Self::Cancelled
@@ -332,63 +313,6 @@ pub fn compress_image_with_progress(
         had_alpha: source.has_alpha,
         metadata: metadata_summary,
     })
-}
-
-fn capture_metadata<D: ImageDecoder>(
-    decoder: &mut D,
-    path: &Path,
-) -> Result<ImageMetadata, ImageCompressionError> {
-    let icc = decoder
-        .icc_profile()
-        .map_err(|error| ImageCompressionError::MetadataRead {
-            path: path.to_path_buf(),
-            reason: error.to_string(),
-        })?;
-    let exif = decoder
-        .exif_metadata()
-        .map_err(|error| ImageCompressionError::MetadataRead {
-            path: path.to_path_buf(),
-            reason: error.to_string(),
-        })?;
-
-    let preserved_bytes = icc.as_ref().map_or(0, Vec::len) + exif.as_ref().map_or(0, Vec::len);
-    if preserved_bytes > MAX_PRESERVED_METADATA_BYTES {
-        return Err(ImageCompressionError::MetadataTooLarge {
-            bytes: preserved_bytes,
-            max: MAX_PRESERVED_METADATA_BYTES,
-        });
-    }
-
-    let has_xmp = decoder.xmp_metadata().ok().flatten().is_some();
-    let has_iptc = decoder.iptc_metadata().ok().flatten().is_some();
-
-    Ok(ImageMetadata {
-        icc,
-        exif,
-        has_xmp,
-        has_iptc,
-    })
-}
-
-fn apply_metadata<E: ImageEncoder>(
-    encoder: &mut E,
-    metadata: &ImageMetadata,
-) -> Result<(), ImageCompressionError> {
-    if let Some(icc) = &metadata.icc {
-        encoder.set_icc_profile(icc.clone()).map_err(|error| {
-            ImageCompressionError::MetadataWrite {
-                reason: error.to_string(),
-            }
-        })?;
-    }
-    if let Some(exif) = &metadata.exif {
-        encoder.set_exif_metadata(exif.clone()).map_err(|error| {
-            ImageCompressionError::MetadataWrite {
-                reason: error.to_string(),
-            }
-        })?;
-    }
-    Ok(())
 }
 
 fn encode(
@@ -1115,7 +1039,7 @@ mod tests {
         let input = dir.path().join("large-metadata.png");
         let output = dir.path().join("out.png");
         let rgba = RgbaImage::from_fn(2, 2, |_, _| Rgba([1, 2, 3, 255]));
-        let icc = vec![0u8; MAX_PRESERVED_METADATA_BYTES + 1];
+        let icc = vec![0u8; crate::image_metadata::MAX_PRESERVED_METADATA_BYTES + 1];
         write_png_with_metadata(&input, &rgba, Some(&icc), None);
 
         let result = compress_image(&input, &output, CompressionOptions::new());

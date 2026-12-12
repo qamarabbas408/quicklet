@@ -5,6 +5,8 @@ import type {
   ImageBackground,
   ImageCompressionSourceInfo,
   ImageFormat,
+  ImageResizeSourceInfo,
+  ResizePlan,
   ImageSourceInfo,
   OperationProgress,
   OutputDirectoryInfo,
@@ -33,12 +35,15 @@ type OutputPanelProps = {
   isCompress: boolean;
   isImageConvert: boolean;
   isImageCompress: boolean;
+  isImageResize: boolean;
   imageSource: ImageSourceInfo | null;
   imageFormat: ImageFormat | null;
   imageQuality: number;
   imageBackground: ImageBackground;
   imageCompressionSource: ImageCompressionSourceInfo | null;
   imageCompressionQuality: number;
+  imageResizeSource: ImageResizeSourceInfo | null;
+  imageResizePlan: ResizePlan | null;
   compressionPreset: CompressionPreset;
   compressSource: CompressionSourceInfo | null;
   pageSelectionMode: PageSelectionMode | null;
@@ -76,12 +81,15 @@ export function OutputPanel({
   isCompress,
   isImageConvert,
   isImageCompress,
+  isImageResize,
   imageSource,
   imageFormat,
   imageQuality,
   imageBackground,
   imageCompressionSource,
   imageCompressionQuality,
+  imageResizeSource,
+  imageResizePlan,
   compressionPreset,
   compressSource,
   pageSelectionMode,
@@ -113,6 +121,21 @@ export function OutputPanel({
   const hasFileList = files.length > 0;
   const compression = result?.compression;
   const imageCompression = result?.imageCompression;
+  const imageResize = result?.imageResize;
+  const resizeModeLabel = (mode: string) =>
+    mode === "fit" ? "Fit" : mode === "crop" ? "Crop" : mode === "stretch" ? "Stretch" : mode;
+  const resizeFilterLabel = (filter: string) =>
+    filter === "nearest"
+      ? "Nearest"
+      : filter === "triangle"
+        ? "Triangle"
+        : filter === "catmull-rom"
+          ? "Catmull-Rom"
+          : filter === "gaussian"
+            ? "Gaussian"
+            : filter === "lanczos3"
+              ? "Lanczos3"
+              : filter;
   const isPageSelection = pageSelectionMode !== null;
   const isExtract = pageSelectionMode === "extract";
   const rotatePages = Object.keys(rotateTurns)
@@ -142,9 +165,11 @@ export function OutputPanel({
       ? " (unchanged)"
       : " after EXIF rotation"
     : "";
-  const busyLabel = isImageCompress
-    ? "Compressing image…"
-    : isImageConvert
+  const busyLabel = isImageResize
+    ? "Resizing image…"
+    : isImageCompress
+      ? "Compressing image…"
+      : isImageConvert
       ? "Converting image…"
       : isSplit
     ? "Splitting PDF…"
@@ -192,9 +217,11 @@ export function OutputPanel({
       : progress && progress.determinate
         ? "Estimating time remaining…"
         : null;
-  const actionLabelForButton = isImageCompress
-    ? "Compress Image"
-    : isImageConvert
+  const actionLabelForButton = isImageResize
+    ? "Resize Image"
+    : isImageCompress
+      ? "Compress Image"
+      : isImageConvert
       ? "Convert Image"
       : isSplit
     ? "Split PDF"
@@ -209,9 +236,11 @@ export function OutputPanel({
               ? "Extract Pages"
               : "Delete Pages"
             : "Convert to PDF";
-  const retryLabel = isImageCompress
-    ? "Retry compression"
-    : isSplit
+  const retryLabel = isImageResize
+    ? "Retry resize"
+    : isImageCompress
+      ? "Retry compression"
+      : isSplit
       ? "Retry split"
     : isMerge
       ? "Retry merge"
@@ -266,13 +295,17 @@ export function OutputPanel({
               className="truncate text-sm font-semibold text-white"
             >
               {result
-                ? imageCompression
-                  ? imageCompression.status === "no-reduction"
-                    ? "No reduction"
-                    : "Image compressed"
-                  : result.image
-                    ? "Image converted"
-                    : isCompress
+                ? imageResize
+                  ? imageResize.noOp
+                    ? "No resize needed"
+                    : "Image resized"
+                  : imageCompression
+                    ? imageCompression.status === "no-reduction"
+                      ? "No reduction"
+                      : "Image compressed"
+                    : result.image
+                      ? "Image converted"
+                      : isCompress
                   ? "Compression complete"
                   : isRotate
                     ? "Pages rotated"
@@ -335,7 +368,32 @@ export function OutputPanel({
                 <p className="mt-1 truncate text-[10px] text-white/40">
                   {result.directory}
                 </p>
-                {imageCompression ? (
+                {imageResize ? (
+                  <>
+                    <p className="mt-2 text-[10px] text-white/45">
+                      {imageResize.sourceWidth}×{imageResize.sourceHeight} →{" "}
+                      {imageResize.outputWidth}×{imageResize.outputHeight} ·{" "}
+                      {imageResize.formatLabel} ·{" "}
+                      {formatBytes(imageResize.outputBytes)}
+                    </p>
+                    <p className="mt-1 text-[10px] text-white/45">
+                      {imageResize.mode} · {imageResize.filter}
+                      {imageResize.orientationApplied
+                        ? " · EXIF orientation applied"
+                        : ""}
+                    </p>
+                    {imageResize.noOp ? (
+                      <p className="mt-1 text-[10px] text-emerald-200/85">
+                        No resize needed — the exact original bytes were copied.
+                      </p>
+                    ) : (
+                      <p className="mt-1 text-[10px] text-white/40">
+                        ICC/EXIF preserved where present. Orientation metadata
+                        normalized. Unsupported ancillary metadata removed.
+                      </p>
+                    )}
+                  </>
+                ) : imageCompression ? (
                   <>
                     <p className="mt-2 text-[10px] text-white/45">
                       {imageCompression.width}×{imageCompression.height} ·{" "}
@@ -470,14 +528,60 @@ export function OutputPanel({
             >
               {hasFileList
                 ? "Open folder"
-                : result.image || result.imageCompression
+                : result.image || result.imageCompression || result.imageResize
                   ? "Open image"
                   : "Open PDF"}
             </button>
           </>
         ) : (
           <>
-            {isImageCompress ? (
+            {isImageResize ? (
+              <div className="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-white/45">Source</span>
+                  <span className="text-white/85">
+                    {imageResizeSource
+                      ? `${imageResizeSource.effectiveWidth}×${imageResizeSource.effectiveHeight} displayed`
+                      : "—"}
+                  </span>
+                </div>
+                <div className="mt-1 flex items-center justify-between text-[11px]">
+                  <span className="text-white/45">Output</span>
+                  <span className="text-white/85">
+                    {imageResizePlan
+                      ? `${imageResizePlan.outputWidth}×${imageResizePlan.outputHeight}`
+                      : "—"}
+                  </span>
+                </div>
+                <div className="mt-1 flex items-center justify-between text-[11px]">
+                  <span className="text-white/45">Mode / filter</span>
+                  <span className="text-white/85">
+                    {imageResizePlan
+                      ? `${resizeModeLabel(imageResizePlan.mode)} · ${resizeFilterLabel(imageResizePlan.filter)}`
+                      : "—"}
+                  </span>
+                </div>
+                <div className="mt-1 flex items-center justify-between text-[11px]">
+                  <span className="text-white/45">JPEG quality</span>
+                  <span className="text-white/85">
+                    {imageResizeSource?.format === "jpeg"
+                      ? imageResizeSource.jpegQuality
+                      : "Lossless output"}
+                  </span>
+                </div>
+                {imageResizePlan && !imageResizePlan.requiresResampling && (
+                  <p className="mt-1 text-[10px] text-emerald-200/80">
+                    {imageResizeSource?.orientation === 1
+                      ? "No geometry change: original bytes will be copied."
+                      : "No scaling needed; orientation will be applied."}
+                  </p>
+                )}
+                <p className="mt-1 text-[10px] text-white/40">
+                  Crop removes content. Stretch may distort. JPEG is re-encoded
+                  at quality 90. Unsupported ancillary metadata is removed.
+                </p>
+              </div>
+            ) : isImageCompress ? (
               <div className="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5">
                 <div className="flex items-center justify-between text-[11px]">
                   <span className="text-white/45">Format</span>
@@ -837,7 +941,7 @@ export function OutputPanel({
           </>
         )}
 
-        <div className="flex items-center justify-between text-[10px]">
+        <div className="confirmation-footer flex items-center justify-between text-[10px]">
           <button
             type="button"
             className="text-white/45 transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/30 disabled:opacity-40"
@@ -845,9 +949,11 @@ export function OutputPanel({
             onClick={onBack}
           >
             &larr;{" "}
-            {isImageCompress
-              ? "Compression settings"
-              : isSplit
+            {isImageResize
+              ? "Resize settings"
+              : isImageCompress
+                ? "Compression settings"
+                : isSplit
                 ? "Split settings"
                 : isCompress
                   ? "Compression settings"
