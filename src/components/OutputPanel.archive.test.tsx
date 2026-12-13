@@ -91,6 +91,26 @@ describe("OutputPanel for ZIP creation", () => {
     expect(props.onConvert).toHaveBeenCalledTimes(1);
   });
 
+  it("formats byte progress in readable units", () => {
+    renderPanel({
+      isConverting: true,
+      progress: {
+        operationId: "archive.create_zip:1",
+        status: "running",
+        stage: "archiving",
+        message: "Creating archive",
+        determinate: true,
+        completed: 67_108_864,
+        total: 981_452_508,
+        unit: "bytes",
+      },
+    });
+
+    expect(screen.getByText("64 MB / 936 MB")).toBeInTheDocument();
+    expect(screen.queryByText(/67108864/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
+  });
+
   it("shows entry and skipped counts in the result", () => {
     const result: ConversionResult = {
       pages: 6,

@@ -948,7 +948,9 @@ export function OutputPanel({
                 )}
                 {progress && progress.determinate && progressCompleted !== null && progressTotal !== null && (
                   <p className="mt-2 text-[10px] text-white/45">
-                    {progressCompleted} / {progressTotal} {progress.unit ?? "items"}
+                    {progress.unit === "bytes"
+                      ? `${formatBytes(progressCompleted)} / ${formatBytes(progressTotal)}`
+                      : `${progressCompleted} / ${progressTotal} ${progress.unit ?? "items"}`}
                   </p>
                 )}
                 {etaText && (

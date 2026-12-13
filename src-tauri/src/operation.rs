@@ -254,7 +254,11 @@ fn describe_stage(stage: &str, completed: u64, total: u64) -> (String, Option<&'
         _ => ("Working", None),
     };
     if total > 0 {
-        (format!("{label} {completed}/{total}"), unit)
+        if unit == Some("bytes") {
+            (label.to_string(), unit)
+        } else {
+            (format!("{label} {completed}/{total}"), unit)
+        }
     } else {
         (format!("{label}…"), None)
     }
@@ -625,6 +629,14 @@ mod tests {
         assert_eq!(
             describe_stage("reading", 2, 4),
             ("Reading images 2/4".to_string(), Some("images"))
+        );
+        assert_eq!(
+            describe_stage("saving", 0, 0),
+            ("Saving PDF…".to_string(), None)
+        );
+        assert_eq!(
+            describe_stage("archiving", 67_108_864, 981_452_508),
+            ("Creating archive".to_string(), Some("bytes"))
         );
         assert_eq!(
             describe_stage("saving", 0, 0),
