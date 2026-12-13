@@ -20,7 +20,7 @@ export type RadialAction = {
 export const actions: RadialAction[] = [
   { id: "images", label: "Images", icon: ImagesIcon, input: "images" },
   { id: "pdf", label: "PDF", icon: FileTextIcon, input: "pdf" },
-  { id: "compress", label: "Compress", icon: CompressIcon, input: "any" },
+  { id: "compress", label: "Archive", icon: CompressIcon, input: "any" },
   { id: "documents", label: "Documents", icon: FolderIcon, input: "documents" },
   { id: "tools", label: "Tools", icon: WrenchIcon, input: "any" },
   { id: "settings", label: "Settings", icon: SlidersIcon, input: "none" },
@@ -158,6 +158,7 @@ export type ConversionResult = {
   image?: ConversionImage;
   imageCompression?: ImageCompressionReport;
   imageResize?: ImageResizeReport;
+  archive?: ArchiveReport;
 };
 
 export type OperationProgressStatus =
@@ -357,4 +358,11 @@ export type ImageResizeReport = {
   orientationApplied: boolean;
   noOp: boolean;
   metadata: ImageMetadataSummary;
+};
+
+export type ArchiveReport = {
+  entries: number;
+  skipped: number;
+  inputBytes: number;
+  outputBytes: number;
 };

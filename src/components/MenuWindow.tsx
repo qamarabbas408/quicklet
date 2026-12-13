@@ -959,6 +959,31 @@ export function MenuWindow() {
     }
   }, []);
 
+  const openFolderPicker = useCallback(async (append: boolean) => {
+    setIsPicking(true);
+    setPickerError(null);
+
+    try {
+      const selection = await invoke<InputSelection | null>("pick_input_folder", {
+        append,
+      });
+
+      if (selection && selection.files.length > 0) {
+        setInputSelection(selection);
+        setOutputInfo(null);
+        setOutputDirectory(null);
+        setConversionResult(null);
+        setConversionError(null);
+        setResultActionError(null);
+        setStage("input");
+      }
+    } catch (error) {
+      setPickerError(String(error));
+    } finally {
+      setIsPicking(false);
+    }
+  }, []);
+
   const removeFile = async (id: number) => {
     try {
       const selection = await invoke<InputSelection>("remove_input_file", {
@@ -1098,6 +1123,8 @@ export function MenuWindow() {
         result = await invoke<ConversionResult>("compress_image", {
           quality: isJpeg ? imageCompressionQuality : null,
         });
+      } else if (selectedOperation?.id === "archive.create_zip") {
+        result = await invoke<ConversionResult>("create_zip");
       } else if (selectedOperation?.id === "images.resize") {
         result = await invoke<ConversionResult>("resize_image", {
           options: {
@@ -1194,6 +1221,8 @@ export function MenuWindow() {
       setStage("image-compress");
     } else if (selectedOperation?.id === "images.resize") {
       setStage("image-resize");
+    } else if (selectedOperation?.id === "archive.create_zip") {
+      setStage("input");
     } else if (selectedOperation?.id === "pdf.rotate_pages") {
       setOutputInfo(null);
       setOutputError(null);
@@ -1297,6 +1326,7 @@ export function MenuWindow() {
   const isImageConvert = selectedOperation?.id === "images.convert_format";
   const isImageCompress = selectedOperation?.id === "images.compress";
   const isImageResize = selectedOperation?.id === "images.resize";
+  const isArchiveCreate = selectedOperation?.id === "archive.create_zip";
   const isExtractPages = selectedOperation?.id === "pdf.extract_pages";
   const isDeletePages = selectedOperation?.id === "pdf.delete_pages";
   const isRotate = selectedOperation?.id === "pdf.rotate_pages";
@@ -1319,14 +1349,18 @@ export function MenuWindow() {
             ? "image"
             : isImageResize
               ? "image"
-              : "images";
+              : isArchiveCreate
+                ? "item"
+                : "images";
   const continueLabel = isImageConvert
     ? "Choose format"
     : isImageCompress
       ? "Compression settings"
       : isImageResize
         ? "Resize settings"
-        : isSplit
+        : isArchiveCreate
+          ? "Choose destination"
+          : isSplit
     ? "Configure split"
     : isCompress
       ? "Choose preset"
@@ -1387,6 +1421,7 @@ export function MenuWindow() {
           error={pickerError}
           onRemove={(id) => void removeFile(id)}
           onAddMore={() => void openPicker(true)}
+          onAddFolder={() => void openFolderPicker(true)}
           onReplace={() => void openPicker(false)}
           onClearAll={() => void clearAll()}
           onBack={backToActions}
@@ -1403,6 +1438,8 @@ export function MenuWindow() {
               void beginImageCompressionSetup();
             } else if (isImageResize) {
               void beginImageResizeSetup();
+            } else if (isArchiveCreate) {
+              setStage("output");
             } else if (isPageSelection) {
               void beginPageSelectionSetup();
             } else if (isRotate) {
@@ -1429,6 +1466,7 @@ export function MenuWindow() {
           error={pickerError}
           onRemove={(id) => void removeFile(id)}
           onAddMore={() => {}}
+          onAddFolder={() => {}}
           onReplace={() => {}}
           onClearAll={() => void clearAll()}
           onBack={() => setStage("input")}
@@ -1581,6 +1619,7 @@ export function MenuWindow() {
           isImageConvert={isImageConvert}
           isImageCompress={isImageCompress}
           isImageResize={isImageResize}
+          isArchiveCreate={isArchiveCreate}
           imageSource={imageSource}
           imageFormat={imageFormat}
           imageQuality={imageQuality}

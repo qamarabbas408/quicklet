@@ -1,3 +1,4 @@
+pub mod archive;
 pub mod compress;
 pub mod image_compression;
 pub mod image_conversion;
@@ -116,6 +117,17 @@ struct ConversionResult {
     image_compression: Option<ImageCompressionReport>,
     #[serde(skip_serializing_if = "Option::is_none")]
     image_resize: Option<ImageResizeReport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    archive: Option<ArchiveReport>,
+}
+
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ArchiveReport {
+    entries: usize,
+    skipped: usize,
+    input_bytes: u64,
+    output_bytes: u64,
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -325,6 +337,7 @@ fn file_result(output: &Path, pages: usize, bytes_written: u64) -> ConversionRes
         image: None,
         image_compression: None,
         image_resize: None,
+        archive: None,
     }
 }
 
@@ -422,6 +435,7 @@ struct InputFile {
     extension: Option<String>,
     kind: String,
     size: Option<u64>,
+    is_directory: bool,
     #[serde(skip)]
     #[allow(dead_code)]
     path: PathBuf,
@@ -436,6 +450,7 @@ struct InputSelection {
     duplicates: usize,
     limit_skipped: usize,
     rejected: usize,
+    accepts_folders: bool,
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -591,6 +606,75 @@ async fn pick_input_files(
 }
 
 #[tauri::command]
+async fn pick_input_folder(
+    app: AppHandle,
+    window: WebviewWindow,
+    append: bool,
+) -> Result<Option<InputSelection>, String> {
+    ensure_not_converting(&app.state::<InputState>())?;
+
+    let action_id = app
+        .state::<InputState>()
+        .action_id
+        .lock()
+        .map(|action_id| action_id.clone())
+        .unwrap_or(None)
+        .ok_or_else(|| "Choose an action first.".to_string())?;
+    if !accepts_folders(&action_id) {
+        return Err("This action does not accept folders.".to_string());
+    }
+
+    if append {
+        let current_count = app
+            .state::<InputState>()
+            .files
+            .lock()
+            .map(|files| files.len())
+            .unwrap_or(0);
+        let limit = max_files_for_action(&action_id);
+        if current_count >= limit {
+            return Err(format!("Maximum of {limit} items reached. Remove an item first."));
+        }
+    }
+
+    app.state::<InputState>()
+        .dialog_open
+        .store(true, Ordering::SeqCst);
+
+    let dialog = app
+        .dialog()
+        .file()
+        .set_title("Select folder")
+        .set_parent(&window);
+
+    let (sender, receiver) = std::sync::mpsc::channel();
+    dialog.pick_folder(move |path| {
+        let _ = sender.send(path);
+    });
+
+    let received =
+        tauri::async_runtime::spawn_blocking(move || receiver.recv().ok().flatten()).await;
+
+    app.state::<InputState>()
+        .dialog_open
+        .store(false, Ordering::SeqCst);
+    note_menu_shown(&app);
+
+    let picked = received.map_err(|error| error.to_string())?;
+    let Some(path) = picked else {
+        return Ok(None);
+    };
+    let path = path.into_path().map_err(|error| error.to_string())?;
+
+    let state = app.state::<InputState>();
+    let outcome = ingest_paths(&state, &action_id, vec![path], append);
+    if !append && outcome.accepted == 0 {
+        return Err("No readable folder was selected.".to_string());
+    }
+    Ok(Some(outcome.selection))
+}
+
+#[tauri::command]
 fn set_drop_mode(app: AppHandle, active: bool) -> Result<(), String> {
     if active {
         ensure_not_converting(&app.state::<InputState>())?;
@@ -738,6 +822,14 @@ async fn choose_output(
             extension.to_string(),
             naming::image_resize_output_name(&files[0].path, extension, Local::now()),
         )
+    } else if action_id == "archive.create_zip" {
+        (
+            "Save ZIP archive",
+            "ZIP archive",
+            vec!["zip"],
+            "zip".to_string(),
+            archive_default_name(&files, Local::now()),
+        )
     } else {
         let compression_preset = if action_id == "pdf.compress" {
             let preset = preset
@@ -765,6 +857,16 @@ async fn choose_output(
         .set_parent(&window)
         .add_filter(filter_label, &filter_extensions)
         .set_file_name(default_name);
+
+    let dialog = if action_id == "archive.create_zip" {
+        if let Some(parent) = files.first().and_then(|file| file.path.parent()) {
+            dialog.set_directory(parent)
+        } else {
+            dialog
+        }
+    } else {
+        dialog
+    };
 
     let (sender, receiver) = std::sync::mpsc::channel();
     dialog.save_file(move |path| {
@@ -816,6 +918,42 @@ async fn convert_to_pdf(app: AppHandle) -> Result<ConversionResult, String> {
     .await?;
 
     Ok(file_result(&output, outcome.pages, outcome.bytes_written))
+}
+
+#[tauri::command]
+async fn create_zip(app: AppHandle) -> Result<ConversionResult, String> {
+    let files = action_files(&app, "archive.create_zip")?;
+    if files.is_empty() {
+        return Err("Add files or folders before creating a ZIP.".to_string());
+    }
+    let output = selected_output(&app.state::<InputState>())?;
+    let paths = input_paths(&files);
+
+    let task_output = output.clone();
+    let summary = run_operation(
+        &app,
+        "archive.create_zip",
+        "Create ZIP",
+        OperationTarget::File(output.clone()),
+        move |progress| {
+            crate::archive::create::create_zip_with_progress(
+                &paths,
+                &task_output,
+                progress,
+            )
+        },
+    )
+    .await?;
+
+    Ok(ConversionResult {
+        archive: Some(ArchiveReport {
+            entries: summary.entries,
+            skipped: summary.skipped,
+            input_bytes: summary.input_bytes,
+            output_bytes: summary.output_bytes,
+        }),
+        ..file_result(&output, summary.entries, summary.output_bytes)
+    })
 }
 
 #[tauri::command]
@@ -989,6 +1127,7 @@ async fn split_pdf(
         image: None,
         image_compression: None,
         image_resize: None,
+        archive: None,
     })
 }
 
@@ -1654,7 +1793,7 @@ fn ingest_paths(
             .map(|metadata| metadata.is_dir())
             .unwrap_or(false);
 
-        if is_directory {
+        if is_directory && !accepts_folders(action_id) {
             rejected += 1;
             continue;
         }
@@ -1662,6 +1801,34 @@ fn ingest_paths(
         let extension = path
             .extension()
             .map(|extension| extension.to_string_lossy().to_lowercase());
+        if is_directory {
+            let name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.display().to_string());
+            if existing.iter().any(|file| file.path == path)
+                || new_files.iter().any(|file| file.path == path)
+            {
+                duplicates += 1;
+                continue;
+            }
+            if new_files.len() >= capacity {
+                limit_skipped += 1;
+                continue;
+            }
+            let id = next_id;
+            next_id += 1;
+            new_files.push(InputFile {
+                id,
+                name,
+                kind: "Folder".to_string(),
+                extension: None,
+                size: None,
+                is_directory: true,
+                path,
+            });
+            continue;
+        }
 
         if !extension_is_allowed(action_id, extension.as_deref()) {
             rejected += 1;
@@ -1694,6 +1861,7 @@ fn ingest_paths(
             kind: describe_kind(extension.as_deref()),
             extension,
             size,
+            is_directory: false,
             path,
         });
     }
@@ -1840,12 +2008,13 @@ fn input_snapshot(state: &InputState) -> InputSelection {
 
     let limit = max_files_for_action(&action_id);
     InputSelection {
-        action_id,
+        action_id: action_id.clone(),
         files,
         limit,
         duplicates: 0,
         limit_skipped: 0,
         rejected: 0,
+        accepts_folders: accepts_folders(&action_id),
     }
 }
 
@@ -1871,7 +2040,27 @@ fn compress_input_path(app: &AppHandle) -> Result<PathBuf, String> {
     single_input_path(app, "pdf.compress", "Select exactly one PDF to compress.")
 }
 
+fn archive_default_name(files: &[InputFile], now: chrono::DateTime<Local>) -> String {
+    let stem = if files.len() == 1 {
+        files[0]
+            .path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("Archive")
+    } else {
+        "Archive"
+    };
+    naming::archive_output_name(stem, now)
+}
+
+fn accepts_folders(action_id: &str) -> bool {
+    action_id == "archive.create_zip"
+}
+
 fn max_files_for_action(action_id: &str) -> usize {
+    if action_id == "archive.create_zip" {
+        return 500;
+    }
     if matches!(
         action_id,
         "images.convert_format"
@@ -2002,15 +2191,15 @@ fn category_actions(category_id: &str) -> Vec<ActionInfo> {
         ],
         "compress" => vec![
             action(
-                "compress.files",
-                "Compress files",
-                "Reduce file size",
-                false,
+                "archive.create_zip",
+                "Create ZIP",
+                "Create a ZIP archive from files and folders",
+                true,
                 None,
             ),
             action(
-                "compress.extract",
-                "Extract archive",
+                "archive.extract",
+                "Extract Archive",
                 "Unpack an archive",
                 false,
                 None,
@@ -2440,6 +2629,7 @@ pub fn run() {
             dismiss_menu,
             get_menu_status,
             pick_input_files,
+            pick_input_folder,
             remove_input_file,
             clear_input,
             set_drop_mode,
@@ -2450,6 +2640,7 @@ pub fn run() {
             choose_output,
             choose_output_directory,
             convert_to_pdf,
+            create_zip,
             merge_pdfs,
             inspect_split_source,
             plan_split,
@@ -2783,6 +2974,79 @@ mod tests {
             settings_actions
                 .iter()
                 .any(|action| action.id == "settings.preferences" && !action.enabled)
+        );
+    }
+
+    #[test]
+    fn archive_actions_and_folder_ingestion_are_enabled() {
+        let archive_actions = super::category_actions("compress");
+        assert!(
+            archive_actions
+                .iter()
+                .any(|action| action.id == "archive.create_zip" && action.enabled)
+        );
+        assert!(
+            archive_actions
+                .iter()
+                .any(|action| action.id == "archive.extract" && !action.enabled)
+        );
+        assert!(super::accepts_folders("archive.create_zip"));
+        assert_eq!(super::max_files_for_action("archive.create_zip"), 500);
+
+        let dir = test_dir("archive-ingestion");
+        let folder = dir.join("folder");
+        let file = dir.join("note.txt");
+        std::fs::create_dir(&folder).expect("folder should be created");
+        std::fs::write(&file, b"text").expect("file should be written");
+
+        let state = super::InputState::default();
+        let outcome = super::ingest_paths(
+            &state,
+            "archive.create_zip",
+            vec![folder.clone(), file.clone()],
+            false,
+        );
+
+        assert_eq!(outcome.accepted, 2);
+        assert_eq!(outcome.selection.limit, 500);
+        assert!(outcome.selection.accepts_folders);
+        assert!(
+            outcome
+                .selection
+                .files
+                .iter()
+                .any(|item| item.path == folder && item.is_directory)
+        );
+        assert!(
+            outcome
+                .selection
+                .files
+                .iter()
+                .any(|item| item.path == file && !item.is_directory)
+        );
+
+        std::fs::remove_dir_all(dir).expect("test directory should be removed");
+
+        let single = vec![super::InputFile {
+            id: 1,
+            name: "photos".to_string(),
+            extension: None,
+            kind: "Folder".to_string(),
+            size: None,
+            is_directory: true,
+            path: std::path::PathBuf::from("/tmp/photos"),
+        }];
+        use chrono::TimeZone;
+        let now = chrono::Local.with_ymd_and_hms(2026, 10, 24, 15, 30, 45).single().unwrap();
+        assert_eq!(
+            super::archive_default_name(&single, now),
+            "Quicklet-Create-ZIP-photos-20261024-153045.zip"
+        );
+
+        let multiple = vec![single[0].clone(), single[0].clone()];
+        assert_eq!(
+            super::archive_default_name(&multiple, now),
+            "Quicklet-Create-ZIP-Archive-20261024-153045.zip"
         );
     }
 

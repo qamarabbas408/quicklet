@@ -36,6 +36,7 @@ type OutputPanelProps = {
   isImageConvert: boolean;
   isImageCompress: boolean;
   isImageResize: boolean;
+  isArchiveCreate: boolean;
   imageSource: ImageSourceInfo | null;
   imageFormat: ImageFormat | null;
   imageQuality: number;
@@ -82,6 +83,7 @@ export function OutputPanel({
   isImageConvert,
   isImageCompress,
   isImageResize,
+  isArchiveCreate,
   imageSource,
   imageFormat,
   imageQuality,
@@ -122,6 +124,7 @@ export function OutputPanel({
   const compression = result?.compression;
   const imageCompression = result?.imageCompression;
   const imageResize = result?.imageResize;
+  const archive = result?.archive;
   const resizeModeLabel = (mode: string) =>
     mode === "fit" ? "Fit" : mode === "crop" ? "Crop" : mode === "stretch" ? "Stretch" : mode;
   const resizeFilterLabel = (filter: string) =>
@@ -165,9 +168,11 @@ export function OutputPanel({
       ? " (unchanged)"
       : " after EXIF rotation"
     : "";
-  const busyLabel = isImageResize
-    ? "Resizing image…"
-    : isImageCompress
+  const busyLabel = isArchiveCreate
+    ? "Creating ZIP…"
+    : isImageResize
+      ? "Resizing image…"
+      : isImageCompress
       ? "Compressing image…"
       : isImageConvert
       ? "Converting image…"
@@ -217,9 +222,11 @@ export function OutputPanel({
       : progress && progress.determinate
         ? "Estimating time remaining…"
         : null;
-  const actionLabelForButton = isImageResize
-    ? "Resize Image"
-    : isImageCompress
+  const actionLabelForButton = isArchiveCreate
+    ? "Create ZIP"
+    : isImageResize
+      ? "Resize Image"
+      : isImageCompress
       ? "Compress Image"
       : isImageConvert
       ? "Convert Image"
@@ -236,9 +243,11 @@ export function OutputPanel({
               ? "Extract Pages"
               : "Delete Pages"
             : "Convert to PDF";
-  const retryLabel = isImageResize
-    ? "Retry resize"
-    : isImageCompress
+  const retryLabel = isArchiveCreate
+    ? "Retry ZIP creation"
+    : isImageResize
+      ? "Retry resize"
+      : isImageCompress
       ? "Retry compression"
       : isSplit
       ? "Retry split"
@@ -295,8 +304,10 @@ export function OutputPanel({
               className="truncate text-sm font-semibold text-white"
             >
               {result
-                ? imageResize
-                  ? imageResize.noOp
+                ? archive
+                  ? "ZIP created"
+                  : imageResize
+                    ? imageResize.noOp
                     ? "No resize needed"
                     : "Image resized"
                   : imageCompression
@@ -368,7 +379,23 @@ export function OutputPanel({
                 <p className="mt-1 truncate text-[10px] text-white/40">
                   {result.directory}
                 </p>
-                {imageResize ? (
+                {archive ? (
+                  <>
+                    <p className="mt-2 text-[10px] text-white/45">
+                      {archive.entries}{" "}
+                      {archive.entries === 1 ? "entry" : "entries"} ·{" "}
+                      {formatBytes(archive.outputBytes)}
+                    </p>
+                    <p className="mt-1 text-[10px] text-white/45">
+                      Input {formatBytes(archive.inputBytes)} · Skipped{" "}
+                      {archive.skipped}{" "}
+                      {archive.skipped === 1 ? "item" : "items"}
+                    </p>
+                    <p className="mt-1 text-[10px] text-white/40">
+                      Junk files, system metadata, and symlinks are excluded.
+                    </p>
+                  </>
+                ) : imageResize ? (
                   <>
                     <p className="mt-2 text-[10px] text-white/45">
                       {imageResize.sourceWidth}×{imageResize.sourceHeight} →{" "}
@@ -528,14 +555,37 @@ export function OutputPanel({
             >
               {hasFileList
                 ? "Open folder"
-                : result.image || result.imageCompression || result.imageResize
-                  ? "Open image"
-                  : "Open PDF"}
+                : archive
+                  ? "Open ZIP"
+                  : result.image || result.imageCompression || result.imageResize
+                    ? "Open image"
+                    : "Open PDF"}
             </button>
           </>
         ) : (
           <>
-            {isImageResize ? (
+            {isArchiveCreate ? (
+              <div className="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-white/45">Items</span>
+                  <span className="text-white/85">
+                    {formatFileCount(selection.files.length)}
+                  </span>
+                </div>
+                <div className="mt-1 flex items-center justify-between text-[11px]">
+                  <span className="text-white/45">Format</span>
+                  <span className="text-white/85">ZIP</span>
+                </div>
+                <div className="mt-1 flex items-center justify-between text-[11px]">
+                  <span className="text-white/45">Junk handling</span>
+                  <span className="text-white/85">Exclude and count</span>
+                </div>
+                <p className="mt-1 text-[10px] text-white/40">
+                  Folders keep their relative structure. Symlinks and junk files
+                  are skipped. Empty folders are preserved.
+                </p>
+              </div>
+            ) : isImageResize ? (
               <div className="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5">
                 <div className="flex items-center justify-between text-[11px]">
                   <span className="text-white/45">Source</span>
@@ -898,7 +948,9 @@ export function OutputPanel({
                 )}
                 {progress && progress.determinate && progressCompleted !== null && progressTotal !== null && (
                   <p className="mt-2 text-[10px] text-white/45">
-                    {progressCompleted} / {progressTotal} {progress.unit ?? "items"}
+                    {progress.unit === "bytes"
+                      ? `${formatBytes(progressCompleted)} / ${formatBytes(progressTotal)}`
+                      : `${progressCompleted} / ${progressTotal} ${progress.unit ?? "items"}`}
                   </p>
                 )}
                 {etaText && (
@@ -949,9 +1001,11 @@ export function OutputPanel({
             onClick={onBack}
           >
             &larr;{" "}
-            {isImageResize
-              ? "Resize settings"
-              : isImageCompress
+            {isArchiveCreate
+              ? "Files"
+              : isImageResize
+                ? "Resize settings"
+                : isImageCompress
                 ? "Compression settings"
                 : isSplit
                 ? "Split settings"

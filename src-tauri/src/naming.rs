@@ -84,6 +84,13 @@ pub fn image_resize_output_name(
     )
 }
 
+/// `photos` archived becomes
+/// `Quicklet-Create-ZIP-photos-YYYYMMDD-HHMMSS.zip`.
+pub fn archive_output_name(stem: &str, now: DateTime<Local>) -> String {
+    let stem = sanitize_stem(stem, "Archive", false);
+    format!("Quicklet-Create-ZIP-{stem}-{}.zip", format_timestamp(now))
+}
+
 pub fn split_output_name(stem: &str, start: usize, end: usize) -> String {
     let stem = sanitize_source_stem(stem);
     if start == end {
@@ -293,6 +300,19 @@ mod tests {
         assert_eq!(
             image_resize_output_name(Path::new(""), "webp", now),
             "Quicklet-Resize-Image-20261024-153045.webp"
+        );
+    }
+
+    #[test]
+    fn archive_output_name_uses_operation_stem_and_timestamp() {
+        let now = fixed_time();
+        assert_eq!(
+            archive_output_name("photos", now),
+            "Quicklet-Create-ZIP-photos-20261024-153045.zip"
+        );
+        assert_eq!(
+            archive_output_name("Archive", now),
+            "Quicklet-Create-ZIP-Archive-20261024-153045.zip"
         );
     }
 

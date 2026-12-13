@@ -4,6 +4,7 @@ export type InputFile = {
   extension: string | null;
   kind: string;
   size: number | null;
+  isDirectory: boolean;
 };
 
 export type InputSelection = {
@@ -13,4 +14,5 @@ export type InputSelection = {
   duplicates: number;
   limitSkipped: number;
   rejected: number;
+  acceptsFolders: boolean;
 };
