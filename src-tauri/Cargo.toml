@@ -30,6 +30,8 @@ image = { version = "0.25.10", default-features = false, features = ["png", "jpe
 miniz_oxide = "0.9"
 kamadak-exif = "0.6"
 tempfile = "3"
+zip = { version = "2.6.1", default-features = false, features = ["deflate"] }
+walkdir = "2"
 lopdf = "0.46"
 chrono = "0.4"
 

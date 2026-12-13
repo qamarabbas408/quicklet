@@ -6,6 +6,8 @@ import {
   ArrowDownIcon,
   ArrowUpIcon,
   CloseIcon,
+  FileTextIcon,
+  FolderIcon,
   GripIcon,
 } from "./icons";
 
@@ -27,6 +29,7 @@ type FileConfirmationProps = {
   error: string | null;
   onRemove: (id: number) => void;
   onAddMore: () => void;
+  onAddFolder: () => void;
   onReplace: () => void;
   onClearAll: () => void;
   onBack: () => void;
@@ -53,6 +56,7 @@ export function FileConfirmation({
   error,
   onRemove,
   onAddMore,
+  onAddFolder,
   onReplace,
   onClearAll,
   onBack,
@@ -135,9 +139,11 @@ export function FileConfirmation({
               >
                 {isReview
                   ? "Review order"
-                  : selection.limit === 1
-                    ? "Select file"
-                    : "Select files"}
+                  : selection.acceptsFolders
+                    ? "Select items"
+                    : selection.limit === 1
+                      ? "Select file"
+                      : "Select files"}
               </h2>
               <span className="shrink-0 text-[11px] text-white/40">
                 {actionLabel}
@@ -194,6 +200,14 @@ export function FileConfirmation({
                     </span>
                   </>
                 )}
+
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center text-white/35">
+                  {file.isDirectory ? (
+                    <FolderIcon className="h-4 w-4" />
+                  ) : (
+                    <FileTextIcon className="h-4 w-4" />
+                  )}
+                </span>
 
                 <div className="min-w-0 flex-1">
                   <p
@@ -283,7 +297,7 @@ export function FileConfirmation({
         )}
 
         {!isReview && (
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <button
               type="button"
               className="flex-1 whitespace-nowrap rounded-lg border border-white/15 bg-white/10 px-2 py-2 text-xs font-medium text-white transition-colors hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 disabled:cursor-not-allowed disabled:opacity-50"
@@ -296,13 +310,23 @@ export function FileConfirmation({
                   ? "Choose files"
                   : "Add more files"}
             </button>
+            {selection.acceptsFolders && (
+              <button
+                type="button"
+                className="flex-1 whitespace-nowrap rounded-lg border border-white/10 bg-white/[0.04] px-2 py-2 text-xs text-white/70 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 disabled:cursor-not-allowed disabled:opacity-50"
+                disabled={isPicking || atLimit}
+                onClick={onAddFolder}
+              >
+                Add folder
+              </button>
+            )}
             <button
               type="button"
               className="flex-1 whitespace-nowrap rounded-lg border border-white/10 bg-white/[0.04] px-2 py-2 text-xs text-white/70 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 disabled:cursor-not-allowed disabled:opacity-50"
               disabled={isPicking || atLimit}
               onClick={onEnterDrop}
             >
-              Drop files
+              {selection.acceptsFolders ? "Drop items" : "Drop files"}
             </button>
             {files.length > 0 && (
               <button

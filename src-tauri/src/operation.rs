@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -236,10 +236,12 @@ fn describe_stage(stage: &str, completed: u64, total: u64) -> (String, Option<&'
         "writing" => ("Writing PDFs", Some("files")),
         "building" => ("Building PDF", None),
         "saving" => ("Saving PDF", None),
+        "scanning" => ("Scanning items", None),
+        "archiving" => ("Creating archive", Some("bytes")),
         "streams" => ("Compressing streams", Some("objects")),
         "images" => ("Inspecting images", Some("images")),
         "validating" => ("Validating PDF", None),
-        "finalizing" => ("Finalizing PDF", None),
+        "finalizing" => ("Finalizing", None),
         "reading-image" => ("Reading image", None),
         "reading-metadata" => ("Reading metadata", None),
         "decoding" => ("Decoding image", None),
@@ -265,6 +267,14 @@ pub struct OperationReporter {
     cancel: Arc<AtomicBool>,
     eta: EtaEstimator,
     stage_started_at: Instant,
+    last_emit_at: Instant,
+    last_stage: Option<String>,
+}
+
+const PROGRESS_EMIT_INTERVAL: Duration = Duration::from_millis(100);
+
+fn should_emit_progress(stage: &str, last_stage: Option<&str>, since_last_emit: Duration) -> bool {
+    last_stage != Some(stage) || since_last_emit >= PROGRESS_EMIT_INTERVAL
 }
 
 impl OperationReporter {
@@ -275,6 +285,16 @@ impl OperationReporter {
 
     /// Emits a running update. A `total` of 0 reports an unmeasured stage.
     pub fn report(&mut self, stage: &str, completed: u64, total: u64) {
+        let now = Instant::now();
+        if !should_emit_progress(
+            stage,
+            self.last_stage.as_deref(),
+            now.duration_since(self.last_emit_at),
+        ) {
+            return;
+        }
+        self.last_emit_at = now;
+        self.last_stage = Some(stage.to_string());
         if self.eta.stage.as_deref() != Some(stage) {
             self.stage_started_at = Instant::now();
         }
@@ -395,6 +415,8 @@ where
         cancel,
         eta: EtaEstimator::default(),
         stage_started_at: Instant::now(),
+        last_emit_at: Instant::now(),
+        last_stage: None,
     };
     let guard_app = app.clone();
     let joined = tauri::async_runtime::spawn_blocking(move || {
@@ -514,6 +536,26 @@ mod tests {
         assert!(state.publish(&running(&id, "loading", 2, 4)));
         assert!(!state.publish(&running(&id, "loading", 1, 4)));
         assert!(!state.publish(&running(&id, "loading", 3, 3)));
+    }
+
+    #[test]
+    fn progress_events_are_throttled_except_for_stage_changes() {
+        assert!(should_emit_progress("scanning", None, Duration::ZERO));
+        assert!(!should_emit_progress(
+            "scanning",
+            Some("scanning"),
+            Duration::from_millis(50)
+        ));
+        assert!(should_emit_progress(
+            "scanning",
+            Some("scanning"),
+            Duration::from_millis(100)
+        ));
+        assert!(should_emit_progress(
+            "archiving",
+            Some("scanning"),
+            Duration::ZERO
+        ));
     }
 
     #[test]
