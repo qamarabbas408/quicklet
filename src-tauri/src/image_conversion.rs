@@ -603,7 +603,7 @@ fn encode(
 /// Composites RGBA8 pixels onto `background`, returning RGB8.
 fn flatten_alpha(rgba: &[u8], background: [u8; 3]) -> Vec<u8> {
     let mut rgb = Vec::with_capacity(rgba.len() / 4 * 3);
-    for pixel in rgba.chunks_exact(4) {
+    for pixel in rgba.as_chunks::<4>().0 {
         let alpha = u32::from(pixel[3]);
         for channel in 0..3 {
             let value = u32::from(pixel[channel]) * alpha

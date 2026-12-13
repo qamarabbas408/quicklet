@@ -32,8 +32,8 @@ jobs:
       - name: Build frontend
         run: npm run build
 
-      # Match the local regression toolchain; newer Clippy adds unrelated lints.
-      - uses: dtolnay/rust-toolchain@1.97.1
+      # Keep in sync with rust-toolchain.toml.
+      - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy
 

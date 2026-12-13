@@ -813,7 +813,7 @@ fn effective_dimensions(width: u32, height: u32, orientation: u8) -> (u32, u32) 
 fn premultiply_alpha(image: &mut DynamicImage) {
     match image {
         DynamicImage::ImageRgba8(image) => {
-            for pixel in image.chunks_exact_mut(4) {
+            for pixel in image.as_chunks_mut::<4>().0 {
                 let alpha = u32::from(pixel[3]);
                 for channel in &mut pixel[..3] {
                     *channel = ((u32::from(*channel) * alpha + 127) / 255) as u8;
@@ -821,13 +821,13 @@ fn premultiply_alpha(image: &mut DynamicImage) {
             }
         }
         DynamicImage::ImageLumaA8(image) => {
-            for pixel in image.chunks_exact_mut(2) {
+            for pixel in image.as_chunks_mut::<2>().0 {
                 let alpha = u32::from(pixel[1]);
                 pixel[0] = ((u32::from(pixel[0]) * alpha + 127) / 255) as u8;
             }
         }
         DynamicImage::ImageRgba16(image) => {
-            for pixel in image.chunks_exact_mut(4) {
+            for pixel in image.as_chunks_mut::<4>().0 {
                 let alpha = u64::from(pixel[3]);
                 for channel in &mut pixel[..3] {
                     *channel = ((u64::from(*channel) * alpha + 32_767) / 65_535) as u16;
@@ -835,7 +835,7 @@ fn premultiply_alpha(image: &mut DynamicImage) {
             }
         }
         DynamicImage::ImageLumaA16(image) => {
-            for pixel in image.chunks_exact_mut(2) {
+            for pixel in image.as_chunks_mut::<2>().0 {
                 let alpha = u64::from(pixel[1]);
                 pixel[0] = ((u64::from(pixel[0]) * alpha + 32_767) / 65_535) as u16;
             }
@@ -847,7 +847,7 @@ fn premultiply_alpha(image: &mut DynamicImage) {
 fn unpremultiply_alpha(image: &mut DynamicImage) {
     match image {
         DynamicImage::ImageRgba8(image) => {
-            for pixel in image.chunks_exact_mut(4) {
+            for pixel in image.as_chunks_mut::<4>().0 {
                 if let Some(alpha) = std::num::NonZeroU32::new(u32::from(pixel[3])) {
                     let alpha = alpha.get();
                     for channel in &mut pixel[..3] {
@@ -859,7 +859,7 @@ fn unpremultiply_alpha(image: &mut DynamicImage) {
             }
         }
         DynamicImage::ImageLumaA8(image) => {
-            for pixel in image.chunks_exact_mut(2) {
+            for pixel in image.as_chunks_mut::<2>().0 {
                 pixel[0] = std::num::NonZeroU32::new(u32::from(pixel[1])).map_or(0, |alpha| {
                     let alpha = alpha.get();
                     ((u32::from(pixel[0]) * 255 + alpha / 2) / alpha).min(255) as u8
@@ -867,7 +867,7 @@ fn unpremultiply_alpha(image: &mut DynamicImage) {
             }
         }
         DynamicImage::ImageRgba16(image) => {
-            for pixel in image.chunks_exact_mut(4) {
+            for pixel in image.as_chunks_mut::<4>().0 {
                 if let Some(alpha) = std::num::NonZeroU64::new(u64::from(pixel[3])) {
                     let alpha = alpha.get();
                     for channel in &mut pixel[..3] {
@@ -880,7 +880,7 @@ fn unpremultiply_alpha(image: &mut DynamicImage) {
             }
         }
         DynamicImage::ImageLumaA16(image) => {
-            for pixel in image.chunks_exact_mut(2) {
+            for pixel in image.as_chunks_mut::<2>().0 {
                 pixel[0] = std::num::NonZeroU64::new(u64::from(pixel[1])).map_or(0, |alpha| {
                     let alpha = alpha.get();
                     ((u64::from(pixel[0]) * 65_535 + alpha / 2) / alpha).min(65_535) as u16
