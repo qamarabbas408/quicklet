@@ -3034,7 +3034,7 @@ mod tests {
             kind: "Folder".to_string(),
             size: None,
             is_directory: true,
-            path: std::path::PathBuf::from("/tmp/photos"),
+            path: std::path::PathBuf::from("photos"),
         }];
         use chrono::TimeZone;
         let now = chrono::Local.with_ymd_and_hms(2026, 10, 24, 15, 30, 45).single().unwrap();
@@ -3098,12 +3098,12 @@ mod tests {
     #[test]
     fn normalizes_pdf_output_paths() {
         assert_eq!(
-            super::ensure_extension(std::path::PathBuf::from("/tmp/out"), "pdf"),
-            std::path::PathBuf::from("/tmp/out.pdf")
+            super::ensure_extension(std::path::PathBuf::from("out"), "pdf"),
+            std::path::PathBuf::from("out.pdf")
         );
         assert_eq!(
-            super::ensure_extension(std::path::PathBuf::from("/tmp/out.PDF"), "pdf"),
-            std::path::PathBuf::from("/tmp/out.PDF")
+            super::ensure_extension(std::path::PathBuf::from("out.PDF"), "pdf"),
+            std::path::PathBuf::from("out.PDF")
         );
     }
 

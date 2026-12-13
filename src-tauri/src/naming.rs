@@ -240,7 +240,7 @@ mod tests {
 
         let now = fixed_time();
         assert_eq!(
-            image_output_name(Path::new("/tmp/photo.png"), "webp", now),
+            image_output_name(Path::new("photo.png"), "webp", now),
             "Quicklet-Convert-photo-20261024-153045.webp"
         );
         assert_eq!(
@@ -267,7 +267,7 @@ mod tests {
 
         let now = fixed_time();
         assert_eq!(
-            image_compression_output_name(Path::new("/tmp/photo.png"), "png", now),
+            image_compression_output_name(Path::new("photo.png"), "png", now),
             "Quicklet-Compress-photo-20261024-153045.png"
         );
         assert_eq!(
@@ -290,7 +290,7 @@ mod tests {
 
         let now = fixed_time();
         assert_eq!(
-            image_resize_output_name(Path::new("/tmp/photo.png"), "png", now),
+            image_resize_output_name(Path::new("photo.png"), "png", now),
             "Quicklet-Resize-photo-20261024-153045.png"
         );
         assert_eq!(

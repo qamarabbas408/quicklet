@@ -894,18 +894,38 @@ mod tests {
         assert!(found_stored);
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     #[test]
     fn skips_symlinks_without_following_them() {
-        use std::os::unix::fs::symlink;
-
         let dir = tempdir().unwrap();
         let input = dir.path().join("folder");
         write(&input.join("real.txt"), b"real");
-        symlink(input.join("real.txt"), input.join("link.txt")).unwrap();
-        symlink(dir.path().join("missing"), input.join("link-dir")).unwrap();
-        let output = dir.path().join("out.zip");
 
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+
+            symlink(input.join("real.txt"), input.join("link.txt")).unwrap();
+            symlink(dir.path().join("missing"), input.join("link-dir")).unwrap();
+        }
+
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::symlink_file;
+
+            if let Err(error) = symlink_file(input.join("real.txt"), input.join("link.txt")) {
+                println!("skipping symlink test: Windows refused to create a symlink: {error}");
+                return;
+            }
+            if let Err(error) = symlink_file(dir.path().join("missing"), input.join("link-dir")) {
+                println!(
+                    "skipping symlink test: Windows refused to create a dangling symlink: {error}"
+                );
+                return;
+            }
+        }
+
+        let output = dir.path().join("out.zip");
         let summary =
             create_zip_with_progress(std::slice::from_ref(&input), &output, &mut ()).unwrap();
 

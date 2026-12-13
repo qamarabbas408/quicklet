@@ -245,7 +245,7 @@ mod tests {
     #[test]
     fn reports_missing_file() {
         let result = render_thumbnails(
-            Path::new("/tmp/quicklet-preview-definitely-missing.pdf"),
+            Path::new("quicklet-preview-definitely-missing.pdf"),
             &[ThumbnailRequest { page: 1, turns: 0 }],
             240,
             320,
