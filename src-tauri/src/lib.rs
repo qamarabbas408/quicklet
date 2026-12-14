@@ -1015,19 +1015,6 @@ async fn rotate_pages(
 
 
 
-
-/// Maps a validated source extension to the compression save-dialog label,
-/// filter extensions, and canonical output extension.
-
-/// Normalises the save-dialog path and prevents a corrected extension from
-/// silently overwriting a different existing file that the dialog did not ask
-/// about.
-
-/// Adds `extension` unless the path already has it (`jpg` also accepts `jpeg`).
-
-
-
-
 pub(crate) fn focus_menu(app: &AppHandle) {
     #[cfg(target_os = "macos")]
     if let Ok(panel) = menu_panel(app) {

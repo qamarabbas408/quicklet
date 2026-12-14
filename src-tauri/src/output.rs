@@ -434,6 +434,8 @@ pub(crate) fn open_output(app: AppHandle) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
+/// Maps a validated source extension to the compression save-dialog label,
+/// filter extensions, and canonical output extension.
 pub(crate) fn compression_output_spec(
     source_extension: Option<&str>,
 ) -> Option<(&'static str, Vec<&'static str>, &'static str)> {
@@ -446,6 +448,9 @@ pub(crate) fn compression_output_spec(
     }
 }
 
+/// Normalises the save-dialog path and prevents a corrected extension from
+/// silently overwriting a different existing file that the dialog did not ask
+/// about.
 pub(crate) fn ensure_output_path(path: PathBuf, extension: &str) -> Result<PathBuf, String> {
     let normalized = ensure_extension(path.clone(), extension);
     if normalized != path && normalized.exists() {
@@ -460,6 +465,7 @@ pub(crate) fn ensure_output_path(path: PathBuf, extension: &str) -> Result<PathB
     Ok(normalized)
 }
 
+/// Adds `extension` unless the path already has it (`jpg` also accepts `jpeg`).
 pub(crate) fn ensure_extension(path: PathBuf, extension: &str) -> PathBuf {
     let current = path
         .extension()
