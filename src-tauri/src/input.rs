@@ -130,7 +130,7 @@ pub(crate) struct IngestOutcome {
     pub(crate) accepted: usize,
 }
 
-async fn run_picker<T, F>(app: &AppHandle, pick: F) -> Result<Option<T>, String>
+pub(crate) async fn run_picker<T, F>(app: &AppHandle, pick: F) -> Result<Option<T>, String>
 where
     T: Send + 'static,
     F: FnOnce(std::sync::mpsc::Sender<Option<T>>) + Send + 'static,
