@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { AboutPanel } from "./AboutPanel";
 import { ActionList } from "./ActionList";
 import { CompressionSettings } from "./CompressionSettings";
 import { FileConfirmation } from "./FileConfirmation";
@@ -9,6 +8,7 @@ import { ImageCompressionSettings } from "./ImageCompressionSettings";
 import { ImageFormatSettings } from "./ImageFormatSettings";
 import { ImageResizeSettings } from "./ImageResizeSettings";
 import { OutputPanel } from "./OutputPanel";
+import { SettingsPanel } from "./SettingsPanel";
 import { PageSelectionSettings } from "./PageSelectionSettings";
 import { RotatePreview } from "./RotatePreview";
 import { SplitSettings } from "./SplitSettings";
@@ -49,11 +49,12 @@ import {
 import { APP_NAME, IS_TAURI } from "../lib/constants";
 import { derivedHeight, derivedWidth, parseDimension, percentageDimensions } from "../lib/resize";
 import type { InputSelection } from "../lib/input";
+import { afterSaveCommand, useSettings } from "../lib/settings";
 
 type Stage =
   | "radial"
   | "actions"
-  | "about"
+  | "settings"
   | "input"
   | "review"
   | "configure"
@@ -157,6 +158,9 @@ export function MenuWindow() {
   const [operationProgress, setOperationProgress] =
     useState<OperationProgress | null>(null);
   const [isCancellingOperation, setIsCancellingOperation] = useState(false);
+  const [fallbackReason, setFallbackReason] = useState<string | null>(null);
+  const autoResolveKeyRef = useRef<string | null>(null);
+  const { settings, updateOutputSettings, chooseFixedFolder } = useSettings();
 
   const config = selectedOperation
     ? actionConfig[selectedOperation.id] ?? null
@@ -244,6 +248,8 @@ export function MenuWindow() {
     setDragCount(0);
     setOperationProgress(null);
     setIsCancellingOperation(false);
+    setFallbackReason(null);
+    autoResolveKeyRef.current = null;
   }, []);
 
   const dismiss = useCallback(() => {
@@ -886,6 +892,11 @@ export function MenuWindow() {
     setSelectedAction(category);
     setActionError(null);
 
+    if (category.id === "settings") {
+      setStage("settings");
+      return;
+    }
+
     if (!IS_TAURI) return;
 
     setStage("actions");
@@ -905,16 +916,11 @@ export function MenuWindow() {
   }, []);
 
   const chooseOperation = async (action: ActionInfo) => {
-    if (action.id === "settings.about") {
-      setSelectedOperation(action);
-      setStage("about");
-      return;
-    }
-
     setActionError(null);
     setConversionResult(null);
     setConversionError(null);
     setResultActionError(null);
+    setFallbackReason(null);
     setSplitSource(null);
     setSplitMode("every");
     setSplitRanges("");
@@ -1081,28 +1087,39 @@ export function MenuWindow() {
     }
   };
 
-  const chooseOutput = async () => {
+  const chooseOutput = async (forceDialog = false) => {
     setIsChoosingOutput(true);
     setOutputError(null);
+    setFallbackReason(null);
     setConversionResult(null);
     setConversionError(null);
     setResultActionError(null);
 
     try {
       if (config?.output === "directory") {
-        const info = await invoke<OutputDirectoryInfo | null>(
-          "choose_output_directory",
-        );
+        const info = forceDialog
+          ? await invoke<OutputDirectoryInfo | null>(
+              "choose_output_directory",
+              { forceDialog: true },
+            )
+          : await invoke<OutputDirectoryInfo | null>(
+              "choose_output_directory",
+            );
         if (info) {
           setOutputDirectory(info);
+          setFallbackReason(info.fallbackReason ?? null);
         }
       } else {
-        const args = config?.outputArgs
+        const baseArgs = config?.outputArgs
           ? config.outputArgs(runContext)
           : { preset: null, format: null };
-        const info = await invoke<OutputInfo | null>("choose_output", args);
+        const info = await invoke<OutputInfo | null>(
+          "choose_output",
+          forceDialog ? { ...baseArgs, forceDialog: true } : baseArgs,
+        );
         if (info) {
           setOutputInfo(info);
+          setFallbackReason(info.fallbackReason ?? null);
         }
       }
     } catch (error) {
@@ -1111,6 +1128,30 @@ export function MenuWindow() {
       setIsChoosingOutput(false);
     }
   };
+
+  useEffect(() => {
+    if (stage !== "output") {
+      autoResolveKeyRef.current = null;
+      return;
+    }
+    if (!selectedOperation || !config) return;
+    if (settings.output.saveLocation === "ask") return;
+    const hasOutput =
+      config.output === "directory" ? outputDirectory !== null : outputInfo !== null;
+    if (hasOutput) return;
+    const key = `${selectedOperation.id}:${settings.output.saveLocation}:${settings.output.fixedFolder ?? ""}`;
+    if (autoResolveKeyRef.current === key) return;
+    autoResolveKeyRef.current = key;
+    void chooseOutput(false);
+  }, [
+    stage,
+    selectedOperation,
+    config,
+    settings.output.saveLocation,
+    settings.output.fixedFolder,
+    outputDirectory,
+    outputInfo,
+  ]);
 
   const convert = async () => {
     if (isConverting) return;
@@ -1128,6 +1169,17 @@ export function MenuWindow() {
         ? await invoke<ConversionResult>(run.command, args)
         : await invoke<ConversionResult>(run.command);
       setConversionResult(result);
+      const command = afterSaveCommand(
+        settings.output.afterSave,
+        config?.output ?? "file",
+      );
+      if (command) {
+        try {
+          await invoke(command);
+        } catch (error) {
+          setResultActionError(String(error));
+        }
+      }
     } catch (error) {
       const message = String(error);
       if (message.toLowerCase().includes("cancelled")) {
@@ -1252,8 +1304,6 @@ export function MenuWindow() {
     setIsOpen(true);
   };
 
-  const showAbout =
-    stage === "about" && selectedOperation?.id === "settings.about";
   const showActions = stage === "actions" && selectedAction !== null;
   const showInput =
     stage === "input" && selectedOperation !== null && inputSelection !== null;
@@ -1484,7 +1534,9 @@ export function MenuWindow() {
         error={conversionError ?? outputError}
         resultError={resultActionError}
         isCancellingOperation={isCancellingOperation}
-        onChooseOutput={() => void chooseOutput()}
+        outputSettings={settings.output}
+        fallbackReason={fallbackReason}
+        onChooseOutput={(forceDialog) => void chooseOutput(forceDialog)}
         onConvert={() => void convert()}
         onCancelOperation={() => void cancelCurrentOperation()}
         onReveal={() => void runResultAction("reveal_output")}
@@ -1501,8 +1553,14 @@ export function MenuWindow() {
       onPointerDown={keepMenuAlive}
       onPointerMove={keepMenuAlive}
     >
-      {showAbout ? (
-        <AboutPanel onBack={backToActions} onDismiss={dismiss} />
+      {stage === "settings" ? (
+        <SettingsPanel
+          settings={settings}
+          onUpdateOutput={updateOutputSettings}
+          onChooseFixedFolder={chooseFixedFolder}
+          onBack={backToLauncher}
+          onDismiss={dismiss}
+        />
       ) : showActions ? (
         <ActionList
           category={selectedAction}

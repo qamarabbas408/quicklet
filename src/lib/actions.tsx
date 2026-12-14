@@ -37,10 +37,12 @@ export type ActionInfo = {
 export type OutputInfo = {
   name: string;
   directory: string;
+  fallbackReason?: string;
 };
 
 export type OutputDirectoryInfo = {
   directory: string;
+  fallbackReason?: string;
 };
 
 export type SplitMode = "every" | "ranges";

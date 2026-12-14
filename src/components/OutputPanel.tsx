@@ -24,10 +24,13 @@ import type { InputSelection } from "../lib/input";
 import { formatBytes, formatFileCount, formatPageRanges } from "../lib/format";
 import type { ActionUiConfig, ResultKey } from "../lib/actionConfig";
 import { actionConfig } from "../lib/actionConfig";
+import { DEFAULT_SETTINGS, type OutputSettings } from "../lib/settings";
 
 type OutputPanelProps = {
   actionId: string;
   config?: ActionUiConfig;
+  outputSettings?: OutputSettings;
+  fallbackReason?: string | null;
   category: RadialAction | null;
   actionLabel: string;
   selection: InputSelection;
@@ -56,7 +59,7 @@ type OutputPanelProps = {
   error: string | null;
   resultError: string | null;
   isCancellingOperation: boolean;
-  onChooseOutput: () => void;
+  onChooseOutput: (forceDialog?: boolean) => void;
   onConvert: () => void;
   onCancelOperation: () => void;
   onReveal: () => void;
@@ -69,6 +72,8 @@ type OutputPanelProps = {
 export function OutputPanel({
   actionId,
   config,
+  outputSettings = DEFAULT_SETTINGS.output,
+  fallbackReason = null,
   category,
   actionLabel,
   selection,
@@ -108,6 +113,18 @@ export function OutputPanel({
 }: OutputPanelProps) {
   const CategoryIcon = category?.icon;
   const ui = config ?? actionConfig[actionId];
+  const isNonAskOutput = outputSettings.saveLocation !== "ask";
+  const outputDirectoryPath =
+    ui.output === "directory"
+      ? outputDirectory?.directory ?? null
+      : output?.directory ?? null;
+  const outputPathParts = outputDirectoryPath
+    ? outputDirectoryPath.split(/[\\/]/).filter(Boolean)
+    : [];
+  const outputFolderName =
+    outputPathParts.length > 0
+      ? outputPathParts[outputPathParts.length - 1]
+      : outputDirectoryPath;
   const revealLabel = /Mac/i.test(navigator.userAgent)
     ? "Reveal in Finder"
     : "Show in folder";
@@ -948,24 +965,26 @@ export function OutputPanel({
               </div>
             )}
 
-            <button
-              type="button"
-              className="w-full rounded-lg border border-white/15 bg-white/10 px-3 py-2 text-xs font-medium text-white transition-colors hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 disabled:cursor-not-allowed disabled:opacity-50"
-              disabled={isChoosing || isConverting}
-              onClick={onChooseOutput}
-            >
-              {isChoosing
-                ? ui.output === "directory"
-                  ? "Choosing folder…"
-                  : "Choosing destination…"
-                : ui.output === "directory"
-                  ? outputDirectory
-                    ? "Change output folder"
-                    : "Choose output folder"
-                  : output
-                    ? "Change destination"
-                    : "Choose destination"}
-            </button>
+            {!isNonAskOutput && (
+              <button
+                type="button"
+                className="w-full rounded-lg border border-white/15 bg-white/10 px-3 py-2 text-xs font-medium text-white transition-colors hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 disabled:cursor-not-allowed disabled:opacity-50"
+                disabled={isChoosing || isConverting}
+                onClick={() => onChooseOutput()}
+              >
+                {isChoosing
+                  ? ui.output === "directory"
+                    ? "Choosing folder…"
+                    : "Choosing destination…"
+                  : ui.output === "directory"
+                    ? outputDirectory
+                      ? "Change output folder"
+                      : "Choose output folder"
+                    : output
+                      ? "Change destination"
+                      : "Choose destination"}
+              </button>
+            )}
 
             <button
               type="button"
@@ -977,8 +996,32 @@ export function OutputPanel({
                 ? busyLabel
                 : error
                   ? retryLabel
-                  : actionLabelForButton}
+                  : isNonAskOutput
+                    ? "Save"
+                    : actionLabelForButton}
             </button>
+            {isNonAskOutput && (
+              <div className="space-y-1 text-center">
+                <p className="text-[10px] text-white/45">
+                  {outputFolderName
+                    ? `Saving to ${outputFolderName}`
+                    : "Saving to the selected folder"}
+                  {" · "}
+                  <button
+                    type="button"
+                    className="text-emerald-200/85 underline decoration-emerald-200/30 underline-offset-2 hover:text-emerald-100"
+                    onClick={() => onChooseOutput(true)}
+                  >
+                    Choose location…
+                  </button>
+                </p>
+                {fallbackReason && (
+                  <p role="status" className="text-[10px] text-amber-200/85">
+                    {fallbackReason}
+                  </p>
+                )}
+              </div>
+            )}
           </>
         )}
 
