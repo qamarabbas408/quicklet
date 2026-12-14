@@ -202,36 +202,6 @@ const ACTIONS: &[ActionSpec] = &[
         input: NO_INPUT,
         accepts_folders: false,
     },
-    ActionSpec {
-        id: "settings.about",
-        category: "settings",
-        label: "About Quicklet",
-        description: "Version and product information",
-        enabled: true,
-        max_files: MAX_INPUT_FILES,
-        input: NO_INPUT,
-        accepts_folders: false,
-    },
-    ActionSpec {
-        id: "settings.preferences",
-        category: "settings",
-        label: "Preferences",
-        description: "Appearance and behavior",
-        enabled: false,
-        max_files: MAX_INPUT_FILES,
-        input: NO_INPUT,
-        accepts_folders: false,
-    },
-    ActionSpec {
-        id: "settings.shortcuts",
-        category: "settings",
-        label: "Shortcuts",
-        description: "Change the global shortcut",
-        enabled: false,
-        max_files: MAX_INPUT_FILES,
-        input: NO_INPUT,
-        accepts_folders: false,
-    },
 ];
 
 fn find_spec(action_id: &str) -> Option<&'static ActionSpec> {
