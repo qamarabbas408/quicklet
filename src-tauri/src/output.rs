@@ -837,7 +837,7 @@ mod tests {
         let source_settings =
             output_settings(crate::settings::model::SaveLocation::SourceFolder, None);
         assert_eq!(
-            super::resolve_file_output(&source_settings, &[input.clone()], "out.png", false),
+            super::resolve_file_output(&source_settings, std::slice::from_ref(&input), "out.png", false),
             super::OutputResolution::Resolved(source.join("out.png"))
         );
         assert_eq!(
@@ -897,7 +897,7 @@ mod tests {
             Some(missing),
         );
         assert_eq!(
-            super::resolve_file_output(&missing_settings, &[input.clone()], "out.png", false),
+            super::resolve_file_output(&missing_settings, std::slice::from_ref(&input), "out.png", false),
             super::OutputResolution::Dialog {
                 fallback_reason: Some("The output folder does not exist.".to_string())
             }
@@ -907,7 +907,7 @@ mod tests {
             Some(file_not_folder),
         );
         assert_eq!(
-            super::resolve_file_output(&not_folder_settings, &[input.clone()], "out.png", false),
+            super::resolve_file_output(&not_folder_settings, std::slice::from_ref(&input), "out.png", false),
             super::OutputResolution::Dialog {
                 fallback_reason: Some("The output folder is not a directory.".to_string())
             }
