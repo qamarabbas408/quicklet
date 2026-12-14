@@ -106,27 +106,6 @@ export const backendActions: ActionInfo[] = [
     enabled: false,
     input: null,
   },
-  {
-    id: "settings.about",
-    label: "About Quicklet",
-    description: "Version and product information",
-    enabled: true,
-    input: null,
-  },
-  {
-    id: "settings.preferences",
-    label: "Preferences",
-    description: "Appearance and behavior",
-    enabled: false,
-    input: null,
-  },
-  {
-    id: "settings.shortcuts",
-    label: "Shortcuts",
-    description: "Change the global shortcut",
-    enabled: false,
-    input: null,
-  },
 ];
 
 export const enabledBackendActions = backendActions.filter(

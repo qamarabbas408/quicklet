@@ -5,8 +5,11 @@ use chrono::Local;
 use tauri::{AppHandle, Manager, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
+use tempfile::NamedTempFile;
 
 use crate::input::{InputFile, InputState, ensure_not_converting};
+use crate::settings::model::{OutputSettings, SaveLocation};
+use crate::settings::store::SettingsState;
 use crate::{
     compress, image_conversion, image_metadata, naming, note_menu_shown, split_input_path,
 };
@@ -112,12 +115,16 @@ pub(crate) struct ConversionImage {
 pub(crate) struct OutputInfo {
     pub(crate) name: String,
     pub(crate) directory: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) fallback_reason: Option<String>,
 }
 
 #[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct OutputDirectoryInfo {
     pub(crate) directory: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) fallback_reason: Option<String>,
 }
 
 pub(crate) fn file_name_and_directory(path: &Path) -> (String, String) {
@@ -162,6 +169,161 @@ pub(crate) fn clear_outputs(state: &InputState) {
     if let Ok(mut last_output_directory) = state.last_output_directory.lock() {
         *last_output_directory = None;
     }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum OutputResolution {
+    Dialog { fallback_reason: Option<String> },
+    Resolved(PathBuf),
+}
+
+fn folder_problem(folder: &Path, writable: &dyn Fn(&Path) -> bool) -> Option<String> {
+    if !folder.exists() {
+        Some("The output folder does not exist.".to_string())
+    } else if !folder.is_dir() {
+        Some("The output folder is not a directory.".to_string())
+    } else if !writable(folder) {
+        Some("The output folder is not writable.".to_string())
+    } else {
+        None
+    }
+}
+
+fn unique_output_path(folder: &Path, default_name: &str) -> PathBuf {
+    let candidate = folder.join(default_name);
+    if !candidate.exists() {
+        return candidate;
+    }
+
+    let name = Path::new(default_name);
+    let stem = name
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or(default_name);
+    let extension = name.extension().and_then(|extension| extension.to_str());
+    let mut index = 2u64;
+    loop {
+        let file_name = match extension {
+            Some(extension) => format!("{stem} ({index}).{extension}"),
+            None => format!("{stem} ({index})"),
+        };
+        let candidate = folder.join(file_name);
+        if !candidate.exists() {
+            // Resolve collisions here; a file appearing between resolve and
+            // write is accepted as a tiny race because default names include
+            // timestamps and the write paths remain guarded by their own checks.
+            return candidate;
+        }
+        index += 1;
+    }
+}
+
+fn resolve_file_output_with(
+    settings: &OutputSettings,
+    files: &[InputFile],
+    default_name: &str,
+    force_dialog: bool,
+    writable: &dyn Fn(&Path) -> bool,
+) -> OutputResolution {
+    if force_dialog || settings.save_location == SaveLocation::Ask {
+        return OutputResolution::Dialog {
+            fallback_reason: None,
+        };
+    }
+
+    let folder = match settings.save_location {
+        SaveLocation::Ask => unreachable!(),
+        SaveLocation::SourceFolder => {
+            let Some(parent) = files.first().and_then(|file| file.path.parent()) else {
+                return OutputResolution::Dialog {
+                    fallback_reason: Some(
+                        "The source folder could not be determined.".to_string(),
+                    ),
+                };
+            };
+            parent.to_path_buf()
+        }
+        SaveLocation::FixedFolder => {
+            let Some(folder) = settings.fixed_folder.as_ref() else {
+                return OutputResolution::Dialog {
+                    fallback_reason: Some("No fixed output folder is set.".to_string()),
+                };
+            };
+            folder.clone()
+        }
+    };
+
+    if let Some(reason) = folder_problem(&folder, writable) {
+        return OutputResolution::Dialog {
+            fallback_reason: Some(reason),
+        };
+    }
+
+    OutputResolution::Resolved(unique_output_path(&folder, default_name))
+}
+
+fn resolve_file_output(
+    settings: &OutputSettings,
+    files: &[InputFile],
+    default_name: &str,
+    force_dialog: bool,
+) -> OutputResolution {
+    resolve_file_output_with(settings, files, default_name, force_dialog, &|folder| {
+        NamedTempFile::new_in(folder).is_ok()
+    })
+}
+
+fn resolve_directory_output_with(
+    settings: &OutputSettings,
+    source: &Path,
+    force_dialog: bool,
+    writable: &dyn Fn(&Path) -> bool,
+) -> OutputResolution {
+    if force_dialog || settings.save_location == SaveLocation::Ask {
+        return OutputResolution::Dialog {
+            fallback_reason: None,
+        };
+    }
+
+    let folder = match settings.save_location {
+        SaveLocation::Ask => unreachable!(),
+        SaveLocation::SourceFolder => match source.parent() {
+            Some(parent) => parent.to_path_buf(),
+            None => {
+                return OutputResolution::Dialog {
+                    fallback_reason: Some(
+                        "The source folder could not be determined.".to_string(),
+                    ),
+                };
+            }
+        },
+        SaveLocation::FixedFolder => match settings.fixed_folder.as_ref() {
+            Some(folder) => folder.clone(),
+            None => {
+                return OutputResolution::Dialog {
+                    fallback_reason: Some("No fixed output folder is set.".to_string()),
+                };
+            }
+        },
+    };
+
+    if let Some(reason) = folder_problem(&folder, writable) {
+        return OutputResolution::Dialog {
+            fallback_reason: Some(reason),
+        };
+    }
+
+    OutputResolution::Resolved(folder)
+}
+
+fn resolve_directory_output(
+    settings: &OutputSettings,
+    source: &Path,
+    force_dialog: bool,
+) -> OutputResolution {
+    resolve_directory_output_with(settings, source, force_dialog, &|folder| {
+        NamedTempFile::new_in(folder).is_ok()
+    })
 }
 
 struct SaveDialogSpec {
@@ -256,6 +418,7 @@ pub(crate) async fn choose_output(
     window: WebviewWindow,
     preset: Option<String>,
     format: Option<String>,
+    force_dialog: Option<bool>,
 ) -> Result<Option<OutputInfo>, String> {
     let state = app.state::<InputState>();
     ensure_not_converting(&state)?;
@@ -289,6 +452,28 @@ pub(crate) async fn choose_output(
         extension,
         default_name,
     } = spec;
+    let output_settings = app.state::<SettingsState>().get().output;
+    let resolution = resolve_file_output(
+        &output_settings,
+        &files,
+        &default_name,
+        force_dialog.unwrap_or(false),
+    );
+    let fallback_reason = match resolution {
+        OutputResolution::Resolved(path) => {
+            let (name, directory) = file_name_and_directory(&path);
+            clear_outputs(&state);
+            if let Ok(mut output_path) = state.output_path.lock() {
+                *output_path = Some(path);
+            }
+            return Ok(Some(OutputInfo {
+                name,
+                directory,
+                fallback_reason: None,
+            }));
+        }
+        OutputResolution::Dialog { fallback_reason } => fallback_reason,
+    };
 
     state.dialog_open.store(true, Ordering::SeqCst);
 
@@ -337,17 +522,41 @@ pub(crate) async fn choose_output(
         *output_path = Some(path);
     }
 
-    Ok(Some(OutputInfo { name, directory }))
+    Ok(Some(OutputInfo {
+        name,
+        directory,
+        fallback_reason,
+    }))
 }
 
 #[tauri::command]
 pub(crate) async fn choose_output_directory(
     app: AppHandle,
     window: WebviewWindow,
+    force_dialog: Option<bool>,
 ) -> Result<Option<OutputDirectoryInfo>, String> {
-    split_input_path(&app)?;
+    let source_path = split_input_path(&app)?;
     let state = app.state::<InputState>();
     ensure_not_converting(&state)?;
+    let output_settings = app.state::<SettingsState>().get().output;
+    let resolution = resolve_directory_output(
+        &output_settings,
+        &source_path,
+        force_dialog.unwrap_or(false),
+    );
+    let fallback_reason = match resolution {
+        OutputResolution::Resolved(path) => {
+            clear_outputs(&state);
+            if let Ok(mut split_output_dir) = state.split_output_dir.lock() {
+                *split_output_dir = Some(path.clone());
+            }
+            return Ok(Some(OutputDirectoryInfo {
+                directory: path.display().to_string(),
+                fallback_reason: None,
+            }));
+        }
+        OutputResolution::Dialog { fallback_reason } => fallback_reason,
+    };
 
     state.dialog_open.store(true, Ordering::SeqCst);
 
@@ -385,6 +594,7 @@ pub(crate) async fn choose_output_directory(
 
     Ok(Some(OutputDirectoryInfo {
         directory: path.display().to_string(),
+        fallback_reason,
     }))
 }
 
@@ -422,7 +632,14 @@ pub(crate) fn last_output_path(state: &InputState) -> Result<PathBuf, String> {
 
 #[tauri::command]
 pub(crate) fn reveal_output(app: AppHandle) -> Result<(), String> {
-    let path = last_output_path(&app.state::<InputState>())?;
+    let state = app.state::<InputState>();
+    let path = state
+        .last_output_directory
+        .lock()
+        .map(|directory| directory.clone())
+        .unwrap_or(None)
+        .map(Ok)
+        .unwrap_or_else(|| last_output_path(&state))?;
     app.opener()
         .reveal_item_in_dir(path)
         .map_err(|error| error.to_string())
@@ -566,4 +783,189 @@ mod tests {
             std::path::PathBuf::from("out.PDF")
         );
     }
+    fn file_input(path: std::path::PathBuf) -> crate::input::InputFile {
+        crate::input::InputFile {
+            id: 1,
+            name: "photo.png".to_string(),
+            extension: Some("png".to_string()),
+            kind: "PNG image".to_string(),
+            size: None,
+            is_directory: false,
+            path,
+        }
+    }
+
+    fn output_settings(
+        save_location: crate::settings::model::SaveLocation,
+        fixed_folder: Option<std::path::PathBuf>,
+    ) -> crate::settings::model::OutputSettings {
+        crate::settings::model::OutputSettings {
+            save_location,
+            fixed_folder,
+            after_save: crate::settings::model::AfterSave::Nothing,
+        }
+    }
+
+    #[test]
+    fn ask_mode_always_uses_the_dialog() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = file_input(dir.path().join("photo.png"));
+        let settings = output_settings(crate::settings::model::SaveLocation::Ask, None);
+        assert_eq!(
+            super::resolve_file_output(&settings, &[input], "out.png", false),
+            super::OutputResolution::Dialog {
+                fallback_reason: None
+            }
+        );
+        assert_eq!(
+            super::resolve_directory_output(&settings, &dir.path().join("doc.pdf"), false),
+            super::OutputResolution::Dialog {
+                fallback_reason: None
+            }
+        );
+    }
+
+    #[test]
+    fn source_and_fixed_folders_resolve_without_dialogs() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source");
+        let fixed = dir.path().join("fixed");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::create_dir_all(&fixed).unwrap();
+        let input = file_input(source.join("photo.png"));
+
+        let source_settings =
+            output_settings(crate::settings::model::SaveLocation::SourceFolder, None);
+        assert_eq!(
+            super::resolve_file_output(&source_settings, std::slice::from_ref(&input), "out.png", false),
+            super::OutputResolution::Resolved(source.join("out.png"))
+        );
+        assert_eq!(
+            super::resolve_directory_output(
+                &source_settings,
+                &source.join("document.pdf"),
+                false
+            ),
+            super::OutputResolution::Resolved(source)
+        );
+
+        let fixed_settings = output_settings(
+            crate::settings::model::SaveLocation::FixedFolder,
+            Some(fixed.clone()),
+        );
+        assert_eq!(
+            super::resolve_file_output(&fixed_settings, &[input], "out.png", false),
+            super::OutputResolution::Resolved(fixed.join("out.png"))
+        );
+        assert_eq!(
+            super::resolve_directory_output(
+                &fixed_settings,
+                &dir.path().join("source/document.pdf"),
+                false
+            ),
+            super::OutputResolution::Resolved(fixed)
+        );
+    }
+
+    #[test]
+    fn collisions_get_numbered_suffixes() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("out.png"), b"1").unwrap();
+        assert_eq!(
+            super::unique_output_path(dir.path(), "out.png"),
+            dir.path().join("out (2).png")
+        );
+        std::fs::write(dir.path().join("out (2).png"), b"2").unwrap();
+        assert_eq!(
+            super::unique_output_path(dir.path(), "out.png"),
+            dir.path().join("out (3).png")
+        );
+    }
+
+    #[test]
+    fn unusable_folders_fall_back_with_reasons() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = file_input(dir.path().join("photo.png"));
+        let missing = dir.path().join("missing");
+        let file_not_folder = dir.path().join("not-a-folder");
+        std::fs::write(&file_not_folder, b"x").unwrap();
+        let real_folder = dir.path().join("real");
+        std::fs::create_dir_all(&real_folder).unwrap();
+
+        let missing_settings = output_settings(
+            crate::settings::model::SaveLocation::FixedFolder,
+            Some(missing),
+        );
+        assert_eq!(
+            super::resolve_file_output(&missing_settings, std::slice::from_ref(&input), "out.png", false),
+            super::OutputResolution::Dialog {
+                fallback_reason: Some("The output folder does not exist.".to_string())
+            }
+        );
+        let not_folder_settings = output_settings(
+            crate::settings::model::SaveLocation::FixedFolder,
+            Some(file_not_folder),
+        );
+        assert_eq!(
+            super::resolve_file_output(&not_folder_settings, std::slice::from_ref(&input), "out.png", false),
+            super::OutputResolution::Dialog {
+                fallback_reason: Some("The output folder is not a directory.".to_string())
+            }
+        );
+        let read_only_settings = output_settings(
+            crate::settings::model::SaveLocation::FixedFolder,
+            Some(real_folder.clone()),
+        );
+        assert_eq!(
+            super::resolve_file_output_with(
+                &read_only_settings,
+                &[input],
+                "out.png",
+                false,
+                &|_| false
+            ),
+            super::OutputResolution::Dialog {
+                fallback_reason: Some("The output folder is not writable.".to_string())
+            }
+        );
+        assert_eq!(
+            super::resolve_directory_output_with(
+                &read_only_settings,
+                &dir.path().join("document.pdf"),
+                false,
+                &|_| false
+            ),
+            super::OutputResolution::Dialog {
+                fallback_reason: Some("The output folder is not writable.".to_string())
+            }
+        );
+    }
+
+    #[test]
+    fn force_dialog_overrides_non_ask_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("fixed")).unwrap();
+        let input = file_input(dir.path().join("photo.png"));
+        let settings = output_settings(
+            crate::settings::model::SaveLocation::FixedFolder,
+            Some(dir.path().join("fixed")),
+        );
+        assert_eq!(
+            super::resolve_file_output(&settings, &[input], "out.png", true),
+            super::OutputResolution::Dialog {
+                fallback_reason: None
+            }
+        );
+        assert_eq!(
+            super::resolve_directory_output(
+                &settings,
+                &dir.path().join("document.pdf"),
+                true
+            ),
+            super::OutputResolution::Dialog {
+                fallback_reason: None
+            }
+        );
+    }
+
 }

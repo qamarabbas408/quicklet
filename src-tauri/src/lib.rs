@@ -15,6 +15,7 @@ pub mod pdf;
 pub mod pdf_preview;
 pub mod progress;
 pub mod rotate;
+mod settings;
 pub mod split;
 #[cfg(test)]
 pub(crate) mod test_images;
@@ -442,6 +443,13 @@ async fn split_pdf(
     };
     if let Ok(mut last_output) = app.state::<InputState>().last_output.lock() {
         *last_output = Some(output_directory.join(&first_file.name));
+    }
+    if let Ok(mut last_output_directory) = app
+        .state::<InputState>()
+        .last_output_directory
+        .lock()
+    {
+        *last_output_directory = Some(output_directory.clone());
     }
 
     let files = outcome
@@ -1363,6 +1371,9 @@ pub fn run() {
             keep_menu_alive,
             operation::get_operation_progress,
             operation::cancel_operation,
+            settings::commands::get_settings,
+            settings::commands::update_output_settings,
+            settings::commands::choose_fixed_output_folder,
             dismiss_menu,
             get_menu_status,
             input::pick_input_files,
@@ -1403,6 +1414,8 @@ pub fn run() {
             output::open_output_directory
         ])
         .setup(|app| {
+            settings::manage(app)?;
+
             #[cfg(debug_assertions)]
             create_dev_launcher(app)?;
 
