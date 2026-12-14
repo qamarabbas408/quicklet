@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type {
   CompressionPreset,
   CompressionSourceInfo,
@@ -21,8 +22,12 @@ import type {
 import { IMAGE_BACKGROUNDS } from "../lib/actions";
 import type { InputSelection } from "../lib/input";
 import { formatBytes, formatFileCount, formatPageRanges } from "../lib/format";
+import type { ActionUiConfig, ResultKey } from "../lib/actionConfig";
+import { actionConfig } from "../lib/actionConfig";
 
 type OutputPanelProps = {
+  actionId: string;
+  config?: ActionUiConfig;
   category: RadialAction | null;
   actionLabel: string;
   selection: InputSelection;
@@ -30,13 +35,6 @@ type OutputPanelProps = {
   outputDirectory: OutputDirectoryInfo | null;
   isChoosing: boolean;
   isConverting: boolean;
-  isMerge: boolean;
-  isSplit: boolean;
-  isCompress: boolean;
-  isImageConvert: boolean;
-  isImageCompress: boolean;
-  isImageResize: boolean;
-  isArchiveCreate: boolean;
   imageSource: ImageSourceInfo | null;
   imageFormat: ImageFormat | null;
   imageQuality: number;
@@ -49,7 +47,6 @@ type OutputPanelProps = {
   compressSource: CompressionSourceInfo | null;
   pageSelectionMode: PageSelectionMode | null;
   pagePlan: PageSelectionPlan | null;
-  isRotate: boolean;
   rotateSource: RotateSourceInfo | null;
   rotateTurns: Record<number, number>;
   splitMode: SplitMode;
@@ -70,6 +67,8 @@ type OutputPanelProps = {
 };
 
 export function OutputPanel({
+  actionId,
+  config,
   category,
   actionLabel,
   selection,
@@ -77,13 +76,6 @@ export function OutputPanel({
   outputDirectory,
   isChoosing,
   isConverting,
-  isMerge,
-  isSplit,
-  isCompress,
-  isImageConvert,
-  isImageCompress,
-  isImageResize,
-  isArchiveCreate,
   imageSource,
   imageFormat,
   imageQuality,
@@ -96,7 +88,6 @@ export function OutputPanel({
   compressSource,
   pageSelectionMode,
   pagePlan,
-  isRotate,
   rotateSource,
   rotateTurns,
   splitMode,
@@ -116,6 +107,7 @@ export function OutputPanel({
   onDismiss,
 }: OutputPanelProps) {
   const CategoryIcon = category?.icon;
+  const ui = config ?? actionConfig[actionId];
   const revealLabel = /Mac/i.test(navigator.userAgent)
     ? "Reveal in Finder"
     : "Show in folder";
@@ -144,13 +136,23 @@ export function OutputPanel({
   const rotatePages = Object.keys(rotateTurns)
     .map(Number)
     .sort((a, b) => a - b);
-  const canConvert = isSplit
-    ? outputDirectory !== null && splitPlan !== null && !isChoosing && !isConverting
-    : isRotate
-      ? output !== null && rotatePages.length > 0 && !isChoosing && !isConverting
-      : isPageSelection
-        ? output !== null && pagePlan !== null && !isChoosing && !isConverting
-        : output !== null && !isChoosing && !isConverting;
+  const canConvert =
+    ui.output === "directory"
+      ? outputDirectory !== null &&
+        splitPlan !== null &&
+        !isChoosing &&
+        !isConverting
+      : ui.result === "rotate"
+        ? output !== null &&
+          rotatePages.length > 0 &&
+          !isChoosing &&
+          !isConverting
+        : isPageSelection
+          ? output !== null &&
+            pagePlan !== null &&
+            !isChoosing &&
+            !isConverting
+          : output !== null && !isChoosing && !isConverting;
   const splitExcluded = splitPlan?.excludedPages ?? [];
   const splitIncluded = splitPlan
     ? splitPlan.outputs.reduce((sum, item) => sum + item.pages.length, 0)
@@ -168,27 +170,7 @@ export function OutputPanel({
       ? " (unchanged)"
       : " after EXIF rotation"
     : "";
-  const busyLabel = isArchiveCreate
-    ? "Creating ZIP…"
-    : isImageResize
-      ? "Resizing image…"
-      : isImageCompress
-      ? "Compressing image…"
-      : isImageConvert
-      ? "Converting image…"
-      : isSplit
-    ? "Splitting PDF…"
-    : isMerge
-      ? "Merging PDFs…"
-      : isCompress
-        ? "Compressing PDF…"
-        : isRotate
-          ? "Rotating pages…"
-          : isPageSelection
-            ? isExtract
-              ? "Extracting pages…"
-              : "Deleting pages…"
-            : "Creating PDF…";
+  const busyLabel = ui.labels.busy;
   const isOperationRunning = progress?.status === "running";
   const progressMessage = progress?.message ?? busyLabel;
   const progressCompleted =
@@ -222,52 +204,471 @@ export function OutputPanel({
       : progress && progress.determinate
         ? "Estimating time remaining…"
         : null;
-  const actionLabelForButton = isArchiveCreate
-    ? "Create ZIP"
-    : isImageResize
-      ? "Resize Image"
-      : isImageCompress
-      ? "Compress Image"
-      : isImageConvert
-      ? "Convert Image"
-      : isSplit
-    ? "Split PDF"
-    : isMerge
-      ? "Merge PDFs"
-      : isCompress
-        ? "Compress PDF"
-        : isRotate
-          ? "Rotate Pages"
-          : isPageSelection
-            ? isExtract
-              ? "Extract Pages"
-              : "Delete Pages"
-            : "Convert to PDF";
-  const retryLabel = isArchiveCreate
-    ? "Retry ZIP creation"
-    : isImageResize
-      ? "Retry resize"
-      : isImageCompress
-      ? "Retry compression"
-      : isSplit
-      ? "Retry split"
-    : isMerge
-      ? "Retry merge"
-      : isCompress
-        ? "Retry compression"
-        : isRotate
-          ? "Retry rotation"
-          : isPageSelection
-            ? isExtract
-              ? "Retry extraction"
-              : "Retry deletion"
-            : "Retry conversion";
+  const actionLabelForButton = ui.labels.action;
+  const retryLabel = ui.labels.retry;
   const presetLabel = (preset: CompressionPreset) =>
     preset === "light"
       ? "Light"
       : preset === "strong"
         ? "Strong"
         : "Balanced";
+
+  const resultTitleByKey: Partial<Record<ResultKey, string>> = {
+    archive: "ZIP created",
+    imageConvert: "Image converted",
+    pdfCompression: "Compression complete",
+    rotate: "Pages rotated",
+    pageSelection: isExtract ? "Pages extracted" : "Pages deleted",
+    merge: "PDF created",
+    convertToPdf: "PDF created",
+    split: "PDFs created",
+  };
+  const resultTitle = !result
+    ? "Output"
+    : hasFileList
+      ? files.length === 1
+        ? "PDF created"
+        : "PDFs created"
+      : imageResize?.noOp
+        ? "No resize needed"
+        : imageCompression?.status === "no-reduction"
+          ? "No reduction"
+          : (ui.result && resultTitleByKey[ui.result]) || ui.labels.resultTitle;
+
+  const resultImage = result?.image;
+  const genericResultDetails = result ? (
+    <p className="mt-2 text-[10px] text-white/45">
+                    {result.pages} {result.pages === 1 ? "page" : "pages"} ·{" "}
+                    {formatBytes(result.bytesWritten)}
+                  </p>
+  ) : null;
+  const resultDetailsByKey: Partial<Record<ResultKey, ReactNode>> = {
+    archive: archive ? (
+      <>
+                    <p className="mt-2 text-[10px] text-white/45">
+                      {archive.entries}{" "}
+                      {archive.entries === 1 ? "entry" : "entries"} ·{" "}
+                      {formatBytes(archive.outputBytes)}
+                    </p>
+                    <p className="mt-1 text-[10px] text-white/45">
+                      Input {formatBytes(archive.inputBytes)} · Skipped{" "}
+                      {archive.skipped}{" "}
+                      {archive.skipped === 1 ? "item" : "items"}
+                    </p>
+                    <p className="mt-1 text-[10px] text-white/40">
+                      Junk files, system metadata, and symlinks are excluded.
+                    </p>
+                  </>
+    ) : genericResultDetails,
+    imageResize: imageResize ? (
+      <>
+                    <p className="mt-2 text-[10px] text-white/45">
+                      {imageResize.sourceWidth}×{imageResize.sourceHeight} →{" "}
+                      {imageResize.outputWidth}×{imageResize.outputHeight} ·{" "}
+                      {imageResize.formatLabel} ·{" "}
+                      {formatBytes(imageResize.outputBytes)}
+                    </p>
+                    <p className="mt-1 text-[10px] text-white/45">
+                      {imageResize.mode} · {imageResize.filter}
+                      {imageResize.orientationApplied
+                        ? " · EXIF orientation applied"
+                        : ""}
+                    </p>
+                    {imageResize.noOp ? (
+                      <p className="mt-1 text-[10px] text-emerald-200/85">
+                        No resize needed — the exact original bytes were copied.
+                      </p>
+                    ) : (
+                      <p className="mt-1 text-[10px] text-white/40">
+                        ICC/EXIF preserved where present. Orientation metadata
+                        normalized. Unsupported ancillary metadata removed.
+                      </p>
+                    )}
+                  </>
+    ) : genericResultDetails,
+    imageCompression: imageCompression ? (
+      <>
+                    <p className="mt-2 text-[10px] text-white/45">
+                      {imageCompression.width}×{imageCompression.height} ·{" "}
+                      {imageCompression.formatLabel} ·{" "}
+                      {formatBytes(imageCompression.outputBytes)}
+                    </p>
+                    <p className="mt-1 text-[10px] text-white/45">
+                      Original {formatBytes(imageCompression.originalBytes)} ·{" "}
+                      Saved {formatBytes(imageCompression.savedBytes)} (
+                      {imageCompression.reductionPercent.toFixed(1)}%)
+                    </p>
+                    {imageCompression.status === "no-reduction" ? (
+                      <p className="mt-1 text-[10px] text-amber-200/85">
+                        No reduction — the exact original bytes were copied.
+                        All original metadata is retained.
+                      </p>
+                    ) : (
+                      <p className="mt-1 text-[10px] text-white/40">
+                        ICC/EXIF preserved where present. XMP/IPTC and
+                        unsupported ancillary metadata were removed.
+                      </p>
+                    )}
+                  </>
+    ) : genericResultDetails,
+    imageConvert: resultImage ? (
+      <>
+                    <p className="mt-2 text-[10px] text-white/45">
+                      {resultImage.width}×{resultImage.height} ·{" "}
+                      {resultImage.formatLabel} ·{" "}
+                      {formatBytes(result.bytesWritten)}
+                    </p>
+                    {resultImage.flattened && (
+                      <p className="mt-1 text-[10px] text-amber-200/85">
+                        Transparent areas were filled with{" "}
+                        {IMAGE_BACKGROUNDS[imageBackground].label.toLowerCase()}.
+                      </p>
+                    )}
+                  </>
+    ) : genericResultDetails,
+  };
+  const resultDetails =
+    (ui.result && resultDetailsByKey[ui.result]) || genericResultDetails;
+
+  const summaryByResult: Partial<Record<ResultKey, ReactNode>> = {
+    archive: (
+      <div className="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-white/45">Items</span>
+                  <span className="text-white/85">
+                    {formatFileCount(selection.files.length)}
+                  </span>
+                </div>
+                <div className="mt-1 flex items-center justify-between text-[11px]">
+                  <span className="text-white/45">Format</span>
+                  <span className="text-white/85">ZIP</span>
+                </div>
+                <div className="mt-1 flex items-center justify-between text-[11px]">
+                  <span className="text-white/45">Junk handling</span>
+                  <span className="text-white/85">Exclude and count</span>
+                </div>
+                <p className="mt-1 text-[10px] text-white/40">
+                  Folders keep their relative structure. Symlinks and junk files
+                  are skipped. Empty folders are preserved.
+                </p>
+              </div>
+    ),
+    imageResize: (
+      <div className="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-white/45">Source</span>
+                  <span className="text-white/85">
+                    {imageResizeSource
+                      ? `${imageResizeSource.effectiveWidth}×${imageResizeSource.effectiveHeight} displayed`
+                      : "—"}
+                  </span>
+                </div>
+                <div className="mt-1 flex items-center justify-between text-[11px]">
+                  <span className="text-white/45">Output</span>
+                  <span className="text-white/85">
+                    {imageResizePlan
+                      ? `${imageResizePlan.outputWidth}×${imageResizePlan.outputHeight}`
+                      : "—"}
+                  </span>
+                </div>
+                <div className="mt-1 flex items-center justify-between text-[11px]">
+                  <span className="text-white/45">Mode / filter</span>
+                  <span className="text-white/85">
+                    {imageResizePlan
+                      ? `${resizeModeLabel(imageResizePlan.mode)} · ${resizeFilterLabel(imageResizePlan.filter)}`
+                      : "—"}
+                  </span>
+                </div>
+                <div className="mt-1 flex items-center justify-between text-[11px]">
+                  <span className="text-white/45">JPEG quality</span>
+                  <span className="text-white/85">
+                    {imageResizeSource?.format === "jpeg"
+                      ? imageResizeSource.jpegQuality
+                      : "Lossless output"}
+                  </span>
+                </div>
+                {imageResizePlan && !imageResizePlan.requiresResampling && (
+                  <p className="mt-1 text-[10px] text-emerald-200/80">
+                    {imageResizeSource?.orientation === 1
+                      ? "No geometry change: original bytes will be copied."
+                      : "No scaling needed; orientation will be applied."}
+                  </p>
+                )}
+                <p className="mt-1 text-[10px] text-white/40">
+                  Crop removes content. Stretch may distort. JPEG is re-encoded
+                  at quality 90. Unsupported ancillary metadata is removed.
+                </p>
+              </div>
+    ),
+    imageCompression: (
+      <div className="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-white/45">Format</span>
+                  <span className="text-white/85">
+                    {imageCompressionSource?.formatLabel ?? "—"} (unchanged)
+                  </span>
+                </div>
+                <div className="mt-1 flex items-center justify-between text-[11px]">
+                  <span className="text-white/45">Dimensions</span>
+                  <span className="text-white/85">
+                    {imageCompressionSource
+                      ? `${imageCompressionSource.width}×${imageCompressionSource.height} (unchanged)`
+                      : "—"}
+                  </span>
+                </div>
+                <div className="mt-1 flex items-center justify-between text-[11px]">
+                  <span className="text-white/45">Method</span>
+                  <span className="text-white/85">
+                    {imageCompressionSource?.format === "jpeg"
+                      ? `JPEG quality ${imageCompressionQuality}`
+                      : imageCompressionSource?.format === "png"
+                        ? "PNG lossless"
+                        : "WebP lossless"}
+                  </span>
+                </div>
+                <div className="mt-1 flex items-center justify-between text-[11px]">
+                  <span className="text-white/45">Transparency</span>
+                  <span className="text-white/85">
+                    {imageCompressionSource?.hasAlpha ? "Preserved" : "None"}
+                  </span>
+                </div>
+                <div className="mt-1 flex items-start justify-between gap-3 text-[11px]">
+                  <span className="shrink-0 text-white/45">Metadata</span>
+                  <span className="text-right text-white/70">
+                    ICC/EXIF preserved; XMP/IPTC and ancillary metadata removed
+                    if the file is reduced.
+                  </span>
+                </div>
+              </div>
+    ),
+    imageConvert: (
+      <div className="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-white/45">Format</span>
+                  <span className="text-white/85">
+                    {imageDestination?.label ?? "—"}
+                  </span>
+                </div>
+                <div className="mt-1 flex items-center justify-between text-[11px]">
+                  <span className="text-white/45">Source</span>
+                  <span className="text-white/85">
+                    {imageSource?.formatLabel ?? "—"}
+                  </span>
+                </div>
+                <div className="mt-1 flex items-center justify-between text-[11px]">
+                  <span className="text-white/45">Dimensions</span>
+                  <span className="text-white/85">
+                    {imageDimensions
+                      ? `${imageDimensions}${imageDimensionsSuffix}`
+                      : "—"}
+                  </span>
+                </div>
+                {imageDestination?.lossy && (
+                  <div className="mt-1 flex items-center justify-between text-[11px]">
+                    <span className="text-white/45">Quality</span>
+                    <span className="text-white/85">{imageQuality}</span>
+                  </div>
+                )}
+                <div className="mt-1 flex items-center justify-between text-[11px]">
+                  <span className="text-white/45">Transparency</span>
+                  <span className="text-white/85">
+                    {!imageSource?.hasAlpha
+                      ? "None"
+                      : imageDestination?.supportsAlpha === false
+                        ? `Filled with ${IMAGE_BACKGROUNDS[imageBackground].label.toLowerCase()}`
+                        : "Preserved"}
+                  </span>
+                </div>
+              </div>
+    ),
+    rotate: (
+      <div className="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-white/45">Format</span>
+                  <span className="text-white/85">PDF</span>
+                </div>
+                <div className="mt-1 flex items-center justify-between text-[11px]">
+                  <span className="text-white/45">Pages</span>
+                  <span className="text-white/85">
+                    {rotateSource?.pages ?? "—"}
+                  </span>
+                </div>
+                <div className="mt-1 flex items-center justify-between text-[11px]">
+                  <span className="text-white/45">Rotated pages</span>
+                  <span className="text-white/85">{rotatePages.length}</span>
+                </div>
+                <div className="mt-1 flex items-start justify-between gap-3 text-[11px]">
+                  <span className="shrink-0 text-white/45">Rotations</span>
+                  <span className="text-right text-white/85">
+                    {rotatePages.length > 0
+                      ? `Pages ${formatPageRanges(rotatePages)}`
+                      : "None"}
+                  </span>
+                </div>
+                {rotateSource?.hasSignature && (
+                  <p className="mt-2 text-[10px] text-amber-200/85">
+                    Saving will invalidate the existing digital signature.
+                  </p>
+                )}
+              </div>
+    ),
+    pageSelection: (
+      <div className="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-white/45">Format</span>
+                  <span className="text-white/85">PDF</span>
+                </div>
+                <div className="mt-1 flex items-center justify-between text-[11px]">
+                  <span className="text-white/45">Mode</span>
+                  <span className="text-white/85">
+                    {isExtract ? "Extract pages" : "Delete pages"}
+                  </span>
+                </div>
+                <div className="mt-1 flex items-center justify-between text-[11px]">
+                  <span className="text-white/45">
+                    {isExtract ? "Selected pages" : "Remove pages"}
+                  </span>
+                  <span className="text-white/85">
+                    {pagePlan?.selectedPages.length ?? "—"}
+                  </span>
+                </div>
+                <div className="mt-1 flex items-center justify-between text-[11px]">
+                  <span className="text-white/45">
+                    {isExtract ? "Output pages" : "Remaining pages"}
+                  </span>
+                  <span className="text-white/85">
+                    {pagePlan?.outputCount ?? "—"}
+                  </span>
+                </div>
+              </div>
+    ),
+    pdfCompression: (
+      <div className="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-white/45">Format</span>
+                  <span className="text-white/85">PDF</span>
+                </div>
+                <div className="mt-1 flex items-center justify-between text-[11px]">
+                  <span className="text-white/45">Pages</span>
+                  <span className="text-white/85">
+                    {compressSource?.pages ?? "—"}
+                  </span>
+                </div>
+                <div className="mt-1 flex items-center justify-between text-[11px]">
+                  <span className="text-white/45">Preset</span>
+                  <span className="text-white/85">
+                    {presetLabel(compressionPreset)}
+                  </span>
+                </div>
+                <div className="mt-1 flex items-center justify-between text-[11px]">
+                  <span className="text-white/45">Original size</span>
+                  <span className="text-white/85">
+                    {compressSource ? formatBytes(compressSource.bytes) : "—"}
+                  </span>
+                </div>
+                <div className="mt-1 flex items-center justify-between text-[11px]">
+                  <span className="text-white/45">Images detected</span>
+                  <span className="text-white/85">
+                    {compressSource?.images ?? "—"}
+                  </span>
+                </div>
+              </div>
+    ),
+    split: (
+      <div className="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-white/45">Format</span>
+                  <span className="text-white/85">PDF</span>
+                </div>
+                <div className="mt-1 flex items-center justify-between text-[11px]">
+                  <span className="text-white/45">Mode</span>
+                  <span className="text-white/85">
+                    {splitMode === "every" ? "Every page" : "Custom ranges"}
+                  </span>
+                </div>
+                <div className="mt-1 flex items-center justify-between text-[11px]">
+                  <span className="text-white/45">Output files</span>
+                  <span className="text-white/85">
+                    {splitPlan ? formatFileCount(splitPlan.outputs.length) : "—"}
+                  </span>
+                </div>
+                <div className="mt-1 flex items-center justify-between text-[11px]">
+                  <span className="text-white/45">Included pages</span>
+                  <span className="text-white/85">
+                    {splitPlan
+                      ? `${splitIncluded} of ${splitPlan.pageCount}`
+                      : "—"}
+                  </span>
+                </div>
+                <div className="mt-1 flex items-start justify-between gap-3 text-[11px]">
+                  <span className="shrink-0 text-white/45">Excluded</span>
+                  <span
+                    className={`text-right ${
+                      splitExcluded.length > 0
+                        ? "text-amber-200/85"
+                        : "text-emerald-300/80"
+                    }`}
+                  >
+                    {splitPlan
+                      ? splitExcluded.length > 0
+                        ? `Pages ${formatPageRanges(splitExcluded)}`
+                        : "All pages included"
+                      : "—"}
+                  </span>
+                </div>
+              </div>
+    ),
+    merge: (
+      <div className="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-white/45">Format</span>
+                  <span className="text-white/85">PDF</span>
+                </div>
+                <div className="mt-1 flex items-center justify-between text-[11px]">
+                  <span className="text-white/45">
+                    PDFs
+                  </span>
+                  <span className="text-white/85">
+                    {formatFileCount(selection.files.length)}
+                  </span>
+                </div>
+                <div className="mt-1 flex items-center justify-between text-[11px]">
+                  <span className="text-white/45">
+                    Order
+                  </span>
+                  <span className="text-white/85">
+                    Preserved
+                  </span>
+                </div>
+              </div>
+    ),
+    convertToPdf: (
+      <div className="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-white/45">Format</span>
+                  <span className="text-white/85">PDF</span>
+                </div>
+                <div className="mt-1 flex items-center justify-between text-[11px]">
+                  <span className="text-white/45">
+                    Images
+                  </span>
+                  <span className="text-white/85">
+                    {formatFileCount(selection.files.length)}
+                  </span>
+                </div>
+                <div className="mt-1 flex items-center justify-between text-[11px]">
+                  <span className="text-white/45">
+                    Layout
+                  </span>
+                  <span className="text-white/85">
+                    A4 portrait · fit with margins
+                  </span>
+                </div>
+              </div>
+    ),
+  };
+  const summaryBlock =
+    (ui.result && summaryByResult[ui.result]) || summaryByResult.convertToPdf;
 
   return (
     <div
@@ -303,33 +704,7 @@ export function OutputPanel({
               id="output-title"
               className="truncate text-sm font-semibold text-white"
             >
-              {result
-                ? archive
-                  ? "ZIP created"
-                  : imageResize
-                    ? imageResize.noOp
-                    ? "No resize needed"
-                    : "Image resized"
-                  : imageCompression
-                    ? imageCompression.status === "no-reduction"
-                      ? "No reduction"
-                      : "Image compressed"
-                    : result.image
-                      ? "Image converted"
-                      : isCompress
-                  ? "Compression complete"
-                  : isRotate
-                    ? "Pages rotated"
-                    : isPageSelection
-                    ? isExtract
-                      ? "Pages extracted"
-                      : "Pages deleted"
-                    : hasFileList
-                    ? files.length === 1
-                      ? "PDF created"
-                      : "PDFs created"
-                    : "PDF created"
-                : "Output"}
+              {resultTitle}
             </h2>
             <p className="mt-0.5 text-[11px] text-white/45">{actionLabel}</p>
           </div>
@@ -379,91 +754,7 @@ export function OutputPanel({
                 <p className="mt-1 truncate text-[10px] text-white/40">
                   {result.directory}
                 </p>
-                {archive ? (
-                  <>
-                    <p className="mt-2 text-[10px] text-white/45">
-                      {archive.entries}{" "}
-                      {archive.entries === 1 ? "entry" : "entries"} ·{" "}
-                      {formatBytes(archive.outputBytes)}
-                    </p>
-                    <p className="mt-1 text-[10px] text-white/45">
-                      Input {formatBytes(archive.inputBytes)} · Skipped{" "}
-                      {archive.skipped}{" "}
-                      {archive.skipped === 1 ? "item" : "items"}
-                    </p>
-                    <p className="mt-1 text-[10px] text-white/40">
-                      Junk files, system metadata, and symlinks are excluded.
-                    </p>
-                  </>
-                ) : imageResize ? (
-                  <>
-                    <p className="mt-2 text-[10px] text-white/45">
-                      {imageResize.sourceWidth}×{imageResize.sourceHeight} →{" "}
-                      {imageResize.outputWidth}×{imageResize.outputHeight} ·{" "}
-                      {imageResize.formatLabel} ·{" "}
-                      {formatBytes(imageResize.outputBytes)}
-                    </p>
-                    <p className="mt-1 text-[10px] text-white/45">
-                      {imageResize.mode} · {imageResize.filter}
-                      {imageResize.orientationApplied
-                        ? " · EXIF orientation applied"
-                        : ""}
-                    </p>
-                    {imageResize.noOp ? (
-                      <p className="mt-1 text-[10px] text-emerald-200/85">
-                        No resize needed — the exact original bytes were copied.
-                      </p>
-                    ) : (
-                      <p className="mt-1 text-[10px] text-white/40">
-                        ICC/EXIF preserved where present. Orientation metadata
-                        normalized. Unsupported ancillary metadata removed.
-                      </p>
-                    )}
-                  </>
-                ) : imageCompression ? (
-                  <>
-                    <p className="mt-2 text-[10px] text-white/45">
-                      {imageCompression.width}×{imageCompression.height} ·{" "}
-                      {imageCompression.formatLabel} ·{" "}
-                      {formatBytes(imageCompression.outputBytes)}
-                    </p>
-                    <p className="mt-1 text-[10px] text-white/45">
-                      Original {formatBytes(imageCompression.originalBytes)} ·{" "}
-                      Saved {formatBytes(imageCompression.savedBytes)} (
-                      {imageCompression.reductionPercent.toFixed(1)}%)
-                    </p>
-                    {imageCompression.status === "no-reduction" ? (
-                      <p className="mt-1 text-[10px] text-amber-200/85">
-                        No reduction — the exact original bytes were copied.
-                        All original metadata is retained.
-                      </p>
-                    ) : (
-                      <p className="mt-1 text-[10px] text-white/40">
-                        ICC/EXIF preserved where present. XMP/IPTC and
-                        unsupported ancillary metadata were removed.
-                      </p>
-                    )}
-                  </>
-                ) : result.image ? (
-                  <>
-                    <p className="mt-2 text-[10px] text-white/45">
-                      {result.image.width}×{result.image.height} ·{" "}
-                      {result.image.formatLabel} ·{" "}
-                      {formatBytes(result.bytesWritten)}
-                    </p>
-                    {result.image.flattened && (
-                      <p className="mt-1 text-[10px] text-amber-200/85">
-                        Transparent areas were filled with{" "}
-                        {IMAGE_BACKGROUNDS[imageBackground].label.toLowerCase()}.
-                      </p>
-                    )}
-                  </>
-                ) : (
-                  <p className="mt-2 text-[10px] text-white/45">
-                    {result.pages} {result.pages === 1 ? "page" : "pages"} ·{" "}
-                    {formatBytes(result.bytesWritten)}
-                  </p>
-                )}
+                {resultDetails}
               </div>
             )}
 
@@ -564,315 +855,13 @@ export function OutputPanel({
           </>
         ) : (
           <>
-            {isArchiveCreate ? (
-              <div className="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5">
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="text-white/45">Items</span>
-                  <span className="text-white/85">
-                    {formatFileCount(selection.files.length)}
-                  </span>
-                </div>
-                <div className="mt-1 flex items-center justify-between text-[11px]">
-                  <span className="text-white/45">Format</span>
-                  <span className="text-white/85">ZIP</span>
-                </div>
-                <div className="mt-1 flex items-center justify-between text-[11px]">
-                  <span className="text-white/45">Junk handling</span>
-                  <span className="text-white/85">Exclude and count</span>
-                </div>
-                <p className="mt-1 text-[10px] text-white/40">
-                  Folders keep their relative structure. Symlinks and junk files
-                  are skipped. Empty folders are preserved.
-                </p>
-              </div>
-            ) : isImageResize ? (
-              <div className="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5">
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="text-white/45">Source</span>
-                  <span className="text-white/85">
-                    {imageResizeSource
-                      ? `${imageResizeSource.effectiveWidth}×${imageResizeSource.effectiveHeight} displayed`
-                      : "—"}
-                  </span>
-                </div>
-                <div className="mt-1 flex items-center justify-between text-[11px]">
-                  <span className="text-white/45">Output</span>
-                  <span className="text-white/85">
-                    {imageResizePlan
-                      ? `${imageResizePlan.outputWidth}×${imageResizePlan.outputHeight}`
-                      : "—"}
-                  </span>
-                </div>
-                <div className="mt-1 flex items-center justify-between text-[11px]">
-                  <span className="text-white/45">Mode / filter</span>
-                  <span className="text-white/85">
-                    {imageResizePlan
-                      ? `${resizeModeLabel(imageResizePlan.mode)} · ${resizeFilterLabel(imageResizePlan.filter)}`
-                      : "—"}
-                  </span>
-                </div>
-                <div className="mt-1 flex items-center justify-between text-[11px]">
-                  <span className="text-white/45">JPEG quality</span>
-                  <span className="text-white/85">
-                    {imageResizeSource?.format === "jpeg"
-                      ? imageResizeSource.jpegQuality
-                      : "Lossless output"}
-                  </span>
-                </div>
-                {imageResizePlan && !imageResizePlan.requiresResampling && (
-                  <p className="mt-1 text-[10px] text-emerald-200/80">
-                    {imageResizeSource?.orientation === 1
-                      ? "No geometry change: original bytes will be copied."
-                      : "No scaling needed; orientation will be applied."}
-                  </p>
-                )}
-                <p className="mt-1 text-[10px] text-white/40">
-                  Crop removes content. Stretch may distort. JPEG is re-encoded
-                  at quality 90. Unsupported ancillary metadata is removed.
-                </p>
-              </div>
-            ) : isImageCompress ? (
-              <div className="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5">
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="text-white/45">Format</span>
-                  <span className="text-white/85">
-                    {imageCompressionSource?.formatLabel ?? "—"} (unchanged)
-                  </span>
-                </div>
-                <div className="mt-1 flex items-center justify-between text-[11px]">
-                  <span className="text-white/45">Dimensions</span>
-                  <span className="text-white/85">
-                    {imageCompressionSource
-                      ? `${imageCompressionSource.width}×${imageCompressionSource.height} (unchanged)`
-                      : "—"}
-                  </span>
-                </div>
-                <div className="mt-1 flex items-center justify-between text-[11px]">
-                  <span className="text-white/45">Method</span>
-                  <span className="text-white/85">
-                    {imageCompressionSource?.format === "jpeg"
-                      ? `JPEG quality ${imageCompressionQuality}`
-                      : imageCompressionSource?.format === "png"
-                        ? "PNG lossless"
-                        : "WebP lossless"}
-                  </span>
-                </div>
-                <div className="mt-1 flex items-center justify-between text-[11px]">
-                  <span className="text-white/45">Transparency</span>
-                  <span className="text-white/85">
-                    {imageCompressionSource?.hasAlpha ? "Preserved" : "None"}
-                  </span>
-                </div>
-                <div className="mt-1 flex items-start justify-between gap-3 text-[11px]">
-                  <span className="shrink-0 text-white/45">Metadata</span>
-                  <span className="text-right text-white/70">
-                    ICC/EXIF preserved; XMP/IPTC and ancillary metadata removed
-                    if the file is reduced.
-                  </span>
-                </div>
-              </div>
-            ) : isImageConvert ? (
-              <div className="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5">
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="text-white/45">Format</span>
-                  <span className="text-white/85">
-                    {imageDestination?.label ?? "—"}
-                  </span>
-                </div>
-                <div className="mt-1 flex items-center justify-between text-[11px]">
-                  <span className="text-white/45">Source</span>
-                  <span className="text-white/85">
-                    {imageSource?.formatLabel ?? "—"}
-                  </span>
-                </div>
-                <div className="mt-1 flex items-center justify-between text-[11px]">
-                  <span className="text-white/45">Dimensions</span>
-                  <span className="text-white/85">
-                    {imageDimensions
-                      ? `${imageDimensions}${imageDimensionsSuffix}`
-                      : "—"}
-                  </span>
-                </div>
-                {imageDestination?.lossy && (
-                  <div className="mt-1 flex items-center justify-between text-[11px]">
-                    <span className="text-white/45">Quality</span>
-                    <span className="text-white/85">{imageQuality}</span>
-                  </div>
-                )}
-                <div className="mt-1 flex items-center justify-between text-[11px]">
-                  <span className="text-white/45">Transparency</span>
-                  <span className="text-white/85">
-                    {!imageSource?.hasAlpha
-                      ? "None"
-                      : imageDestination?.supportsAlpha === false
-                        ? `Filled with ${IMAGE_BACKGROUNDS[imageBackground].label.toLowerCase()}`
-                        : "Preserved"}
-                  </span>
-                </div>
-              </div>
-            ) : isRotate ? (
-              <div className="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5">
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="text-white/45">Format</span>
-                  <span className="text-white/85">PDF</span>
-                </div>
-                <div className="mt-1 flex items-center justify-between text-[11px]">
-                  <span className="text-white/45">Pages</span>
-                  <span className="text-white/85">
-                    {rotateSource?.pages ?? "—"}
-                  </span>
-                </div>
-                <div className="mt-1 flex items-center justify-between text-[11px]">
-                  <span className="text-white/45">Rotated pages</span>
-                  <span className="text-white/85">{rotatePages.length}</span>
-                </div>
-                <div className="mt-1 flex items-start justify-between gap-3 text-[11px]">
-                  <span className="shrink-0 text-white/45">Rotations</span>
-                  <span className="text-right text-white/85">
-                    {rotatePages.length > 0
-                      ? `Pages ${formatPageRanges(rotatePages)}`
-                      : "None"}
-                  </span>
-                </div>
-                {rotateSource?.hasSignature && (
-                  <p className="mt-2 text-[10px] text-amber-200/85">
-                    Saving will invalidate the existing digital signature.
-                  </p>
-                )}
-              </div>
-            ) : isPageSelection ? (
-              <div className="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5">
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="text-white/45">Format</span>
-                  <span className="text-white/85">PDF</span>
-                </div>
-                <div className="mt-1 flex items-center justify-between text-[11px]">
-                  <span className="text-white/45">Mode</span>
-                  <span className="text-white/85">
-                    {isExtract ? "Extract pages" : "Delete pages"}
-                  </span>
-                </div>
-                <div className="mt-1 flex items-center justify-between text-[11px]">
-                  <span className="text-white/45">
-                    {isExtract ? "Selected pages" : "Remove pages"}
-                  </span>
-                  <span className="text-white/85">
-                    {pagePlan?.selectedPages.length ?? "—"}
-                  </span>
-                </div>
-                <div className="mt-1 flex items-center justify-between text-[11px]">
-                  <span className="text-white/45">
-                    {isExtract ? "Output pages" : "Remaining pages"}
-                  </span>
-                  <span className="text-white/85">
-                    {pagePlan?.outputCount ?? "—"}
-                  </span>
-                </div>
-              </div>
-            ) : isCompress ? (
-              <div className="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5">
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="text-white/45">Format</span>
-                  <span className="text-white/85">PDF</span>
-                </div>
-                <div className="mt-1 flex items-center justify-between text-[11px]">
-                  <span className="text-white/45">Pages</span>
-                  <span className="text-white/85">
-                    {compressSource?.pages ?? "—"}
-                  </span>
-                </div>
-                <div className="mt-1 flex items-center justify-between text-[11px]">
-                  <span className="text-white/45">Preset</span>
-                  <span className="text-white/85">
-                    {presetLabel(compressionPreset)}
-                  </span>
-                </div>
-                <div className="mt-1 flex items-center justify-between text-[11px]">
-                  <span className="text-white/45">Original size</span>
-                  <span className="text-white/85">
-                    {compressSource ? formatBytes(compressSource.bytes) : "—"}
-                  </span>
-                </div>
-                <div className="mt-1 flex items-center justify-between text-[11px]">
-                  <span className="text-white/45">Images detected</span>
-                  <span className="text-white/85">
-                    {compressSource?.images ?? "—"}
-                  </span>
-                </div>
-              </div>
-            ) : isSplit ? (
-              <div className="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5">
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="text-white/45">Format</span>
-                  <span className="text-white/85">PDF</span>
-                </div>
-                <div className="mt-1 flex items-center justify-between text-[11px]">
-                  <span className="text-white/45">Mode</span>
-                  <span className="text-white/85">
-                    {splitMode === "every" ? "Every page" : "Custom ranges"}
-                  </span>
-                </div>
-                <div className="mt-1 flex items-center justify-between text-[11px]">
-                  <span className="text-white/45">Output files</span>
-                  <span className="text-white/85">
-                    {splitPlan ? formatFileCount(splitPlan.outputs.length) : "—"}
-                  </span>
-                </div>
-                <div className="mt-1 flex items-center justify-between text-[11px]">
-                  <span className="text-white/45">Included pages</span>
-                  <span className="text-white/85">
-                    {splitPlan
-                      ? `${splitIncluded} of ${splitPlan.pageCount}`
-                      : "—"}
-                  </span>
-                </div>
-                <div className="mt-1 flex items-start justify-between gap-3 text-[11px]">
-                  <span className="shrink-0 text-white/45">Excluded</span>
-                  <span
-                    className={`text-right ${
-                      splitExcluded.length > 0
-                        ? "text-amber-200/85"
-                        : "text-emerald-300/80"
-                    }`}
-                  >
-                    {splitPlan
-                      ? splitExcluded.length > 0
-                        ? `Pages ${formatPageRanges(splitExcluded)}`
-                        : "All pages included"
-                      : "—"}
-                  </span>
-                </div>
-              </div>
-            ) : (
-              <div className="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5">
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="text-white/45">Format</span>
-                  <span className="text-white/85">PDF</span>
-                </div>
-                <div className="mt-1 flex items-center justify-between text-[11px]">
-                  <span className="text-white/45">
-                    {isMerge ? "PDFs" : "Images"}
-                  </span>
-                  <span className="text-white/85">
-                    {formatFileCount(selection.files.length)}
-                  </span>
-                </div>
-                <div className="mt-1 flex items-center justify-between text-[11px]">
-                  <span className="text-white/45">
-                    {isMerge ? "Order" : "Layout"}
-                  </span>
-                  <span className="text-white/85">
-                    {isMerge ? "Preserved" : "A4 portrait · fit with margins"}
-                  </span>
-                </div>
-              </div>
-            )}
+            {summaryBlock}
 
             <div className="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5">
               <p className="text-[10px] uppercase tracking-wide text-white/35">
                 Save to
               </p>
-              {isSplit ? (
+              {ui.output === "directory" ? (
                 outputDirectory ? (
                   <p className="mt-1 truncate text-[10px] text-white/60">
                     {outputDirectory.directory}
@@ -966,10 +955,10 @@ export function OutputPanel({
               onClick={onChooseOutput}
             >
               {isChoosing
-                ? isSplit
+                ? ui.output === "directory"
                   ? "Choosing folder…"
                   : "Choosing destination…"
-                : isSplit
+                : ui.output === "directory"
                   ? outputDirectory
                     ? "Change output folder"
                     : "Choose output folder"
@@ -1000,24 +989,7 @@ export function OutputPanel({
             disabled={isConverting}
             onClick={onBack}
           >
-            &larr;{" "}
-            {isArchiveCreate
-              ? "Files"
-              : isImageResize
-                ? "Resize settings"
-                : isImageCompress
-                ? "Compression settings"
-                : isSplit
-                ? "Split settings"
-                : isCompress
-                  ? "Compression settings"
-                  : isRotate
-                  ? "Page preview"
-                  : isPageSelection
-                    ? "Page selection"
-                    : isImageConvert
-                      ? "Conversion settings"
-                      : "Review files"}
+            &larr; {ui.labels.back}
           </button>
           <span className="text-white/30">Esc to dismiss</span>
         </div>
