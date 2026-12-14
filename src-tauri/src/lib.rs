@@ -3144,4 +3144,261 @@ mod tests {
 
         std::fs::remove_dir_all(dir).expect("test directory should be removed");
     }
+    #[test]
+    fn action_behavior_is_characterized() {
+        struct ExpectedAction {
+            id: &'static str,
+            label: &'static str,
+            description: &'static str,
+            enabled: bool,
+            max_files: usize,
+            input_kind: Option<&'static str>,
+            filter: Option<(&'static str, &'static [&'static str])>,
+            accepts_folders: bool,
+        }
+
+        const EXTENSIONS: [Option<&str>; 15] = [
+            None,
+            Some("png"),
+            Some("jpg"),
+            Some("jpeg"),
+            Some("webp"),
+            Some("gif"),
+            Some("bmp"),
+            Some("tif"),
+            Some("tiff"),
+            Some("pdf"),
+            Some("doc"),
+            Some("txt"),
+            Some("md"),
+            Some("zip"),
+            Some("xyz"),
+        ];
+
+        let expected = [
+            ExpectedAction {
+                id: "images.convert_to_pdf",
+                label: "Convert to PDF",
+                description: "Turn images into a PDF document",
+                enabled: true,
+                max_files: 8,
+                input_kind: Some("images"),
+                filter: Some((
+                    "Images",
+                    &["png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff"],
+                )),
+                accepts_folders: false,
+            },
+            ExpectedAction {
+                id: "images.convert_format",
+                label: "Convert Image",
+                description: "Convert between PNG, JPEG, and WebP",
+                enabled: true,
+                max_files: 1,
+                input_kind: Some("image"),
+                filter: Some(("Images", &["png", "jpg", "jpeg", "webp"])),
+                accepts_folders: false,
+            },
+            ExpectedAction {
+                id: "images.compress",
+                label: "Compress Image",
+                description: "Reduce file size without changing format or dimensions",
+                enabled: true,
+                max_files: 1,
+                input_kind: Some("image"),
+                filter: Some(("Images", &["png", "jpg", "jpeg", "webp"])),
+                accepts_folders: false,
+            },
+            ExpectedAction {
+                id: "images.resize",
+                label: "Resize Image",
+                description: "Change image dimensions with fit, crop, or stretch",
+                enabled: true,
+                max_files: 1,
+                input_kind: Some("image"),
+                filter: Some(("Images", &["png", "jpg", "jpeg", "webp"])),
+                accepts_folders: false,
+            },
+            ExpectedAction {
+                id: "pdf.merge",
+                label: "Merge PDFs",
+                description: "Combine PDF files into one document",
+                enabled: true,
+                max_files: 8,
+                input_kind: Some("pdf"),
+                filter: Some(("PDF documents", &["pdf"])),
+                accepts_folders: false,
+            },
+            ExpectedAction {
+                id: "pdf.split",
+                label: "Split PDF",
+                description: "Split into separate PDFs or custom ranges",
+                enabled: true,
+                max_files: 1,
+                input_kind: Some("pdf"),
+                filter: Some(("PDF documents", &["pdf"])),
+                accepts_folders: false,
+            },
+            ExpectedAction {
+                id: "pdf.compress",
+                label: "Compress PDF",
+                description: "Reduce PDF file size with lossless or image recompression",
+                enabled: true,
+                max_files: 1,
+                input_kind: Some("pdf"),
+                filter: Some(("PDF documents", &["pdf"])),
+                accepts_folders: false,
+            },
+            ExpectedAction {
+                id: "pdf.extract_pages",
+                label: "Extract Pages",
+                description: "Keep only selected pages in a new PDF",
+                enabled: true,
+                max_files: 1,
+                input_kind: Some("pdf"),
+                filter: Some(("PDF documents", &["pdf"])),
+                accepts_folders: false,
+            },
+            ExpectedAction {
+                id: "pdf.delete_pages",
+                label: "Delete Pages",
+                description: "Remove selected pages from a copy",
+                enabled: true,
+                max_files: 1,
+                input_kind: Some("pdf"),
+                filter: Some(("PDF documents", &["pdf"])),
+                accepts_folders: false,
+            },
+            ExpectedAction {
+                id: "pdf.rotate_pages",
+                label: "Rotate Pages",
+                description: "Preview and rotate selected pages",
+                enabled: true,
+                max_files: 1,
+                input_kind: Some("pdf"),
+                filter: Some(("PDF documents", &["pdf"])),
+                accepts_folders: false,
+            },
+            ExpectedAction {
+                id: "archive.create_zip",
+                label: "Create ZIP",
+                description: "Create a ZIP archive from files and folders",
+                enabled: true,
+                max_files: 500,
+                input_kind: None,
+                filter: None,
+                accepts_folders: true,
+            },
+            ExpectedAction {
+                id: "archive.extract",
+                label: "Extract Archive",
+                description: "Unpack an archive",
+                enabled: false,
+                max_files: 8,
+                input_kind: None,
+                filter: None,
+                accepts_folders: false,
+            },
+            ExpectedAction {
+                id: "documents.convert",
+                label: "Convert format",
+                description: "Convert document formats",
+                enabled: false,
+                max_files: 8,
+                input_kind: None,
+                filter: None,
+                accepts_folders: false,
+            },
+            ExpectedAction {
+                id: "documents.extract_text",
+                label: "Extract text",
+                description: "Save text from a document",
+                enabled: false,
+                max_files: 8,
+                input_kind: None,
+                filter: None,
+                accepts_folders: false,
+            },
+            ExpectedAction {
+                id: "tools.utilities",
+                label: "Quick utilities",
+                description: "More tools coming soon",
+                enabled: false,
+                max_files: 8,
+                input_kind: None,
+                filter: None,
+                accepts_folders: false,
+            },
+            ExpectedAction {
+                id: "settings.about",
+                label: "About Quicklet",
+                description: "Version and product information",
+                enabled: true,
+                max_files: 8,
+                input_kind: None,
+                filter: None,
+                accepts_folders: false,
+            },
+            ExpectedAction {
+                id: "settings.preferences",
+                label: "Preferences",
+                description: "Appearance and behavior",
+                enabled: false,
+                max_files: 8,
+                input_kind: None,
+                filter: None,
+                accepts_folders: false,
+            },
+            ExpectedAction {
+                id: "settings.shortcuts",
+                label: "Shortcuts",
+                description: "Change the global shortcut",
+                enabled: false,
+                max_files: 8,
+                input_kind: None,
+                filter: None,
+                accepts_folders: false,
+            },
+        ];
+
+        let actions = super::all_actions();
+        assert_eq!(actions.len(), expected.len());
+
+        for (action, expected) in actions.iter().zip(expected) {
+            assert_eq!(action.id, expected.id);
+            assert_eq!(action.label, expected.label);
+            assert_eq!(action.description, expected.description);
+            assert_eq!(action.enabled, expected.enabled);
+            assert_eq!(super::max_files_for_action(&action.id), expected.max_files);
+            assert_eq!(super::action_input_kind(&action.id), expected.input_kind);
+            assert_eq!(
+                super::filter_for_action(&action.id),
+                expected.filter,
+                "filter for {}",
+                action.id
+            );
+            assert_eq!(
+                super::accepts_folders(&action.id),
+                expected.accepts_folders,
+                "accepts folders for {}",
+                action.id
+            );
+
+            for extension in EXTENSIONS {
+                let allowed = match expected.filter {
+                    Some((_, extensions)) => {
+                        extension.is_some_and(|extension| extensions.contains(&extension))
+                    }
+                    None => true,
+                };
+                assert_eq!(
+                    super::extension_is_allowed(&action.id, extension),
+                    allowed,
+                    "extension {extension:?} for {}",
+                    action.id
+                );
+            }
+        }
+    }
+
 }
