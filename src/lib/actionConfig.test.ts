@@ -7,9 +7,7 @@ import {
 
 describe("actionConfig", () => {
   it("covers every enabled processing action from the backend registry", () => {
-    const expectedIds = enabledBackendActions
-      .map((action) => action.id)
-      .filter((id) => id !== "settings.about");
+    const expectedIds = enabledBackendActions.map((action) => action.id);
 
     expect(expectedIds).toHaveLength(11);
     for (const id of expectedIds) {

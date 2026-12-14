@@ -365,17 +365,7 @@ mod tests {
             );
         }
 
-        let settings_actions = super::category_actions("settings");
-        assert!(
-            settings_actions
-                .iter()
-                .any(|action| action.id == "settings.about" && action.enabled)
-        );
-        assert!(
-            settings_actions
-                .iter()
-                .any(|action| action.id == "settings.preferences" && !action.enabled)
-        );
+        assert!(super::category_actions("settings").is_empty());
     }
 
     #[test]
@@ -557,36 +547,6 @@ mod tests {
                 id: "tools.utilities",
                 label: "Quick utilities",
                 description: "More tools coming soon",
-                enabled: false,
-                max_files: 8,
-                input_kind: None,
-                filter: None,
-                accepts_folders: false,
-            },
-            ExpectedAction {
-                id: "settings.about",
-                label: "About Quicklet",
-                description: "Version and product information",
-                enabled: true,
-                max_files: 8,
-                input_kind: None,
-                filter: None,
-                accepts_folders: false,
-            },
-            ExpectedAction {
-                id: "settings.preferences",
-                label: "Preferences",
-                description: "Appearance and behavior",
-                enabled: false,
-                max_files: 8,
-                input_kind: None,
-                filter: None,
-                accepts_folders: false,
-            },
-            ExpectedAction {
-                id: "settings.shortcuts",
-                label: "Shortcuts",
-                description: "Change the global shortcut",
                 enabled: false,
                 max_files: 8,
                 input_kind: None,
