@@ -10,8 +10,8 @@ use crate::actions::{accepts_folders, extension_is_allowed, filter_for_action, m
 #[cfg(test)]
 use crate::actions::{MAX_INPUT_FILES, category_actions};
 #[cfg(test)]
-use crate::archive_default_name;
-use crate::clear_outputs;
+use crate::output::archive_default_name;
+use crate::output::clear_outputs;
 use crate::{MENU_WINDOW_LABEL, focus_menu, note_menu_shown};
 
 #[derive(Default)]
