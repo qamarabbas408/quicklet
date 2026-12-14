@@ -162,6 +162,92 @@ pub(crate) fn clear_outputs(state: &InputState) {
     }
 }
 
+struct SaveDialogSpec {
+    title: &'static str,
+    filter_label: &'static str,
+    filter_extensions: Vec<&'static str>,
+    extension: String,
+    default_name: String,
+}
+
+fn save_dialog_spec(
+    action_id: &str,
+    files: &[InputFile],
+    preset: Option<&str>,
+    format: Option<&str>,
+    now: chrono::DateTime<Local>,
+) -> Result<SaveDialogSpec, String> {
+    match action_id {
+        "images.convert_format" => {
+            let format = format
+                .and_then(image_conversion::ImageFormat::parse)
+                .ok_or_else(|| "Choose an output format first.".to_string())?;
+            let extension = format.extension();
+            Ok(SaveDialogSpec {
+                title: "Save image",
+                filter_label: format.label(),
+                filter_extensions: vec![extension],
+                extension: extension.to_string(),
+                default_name: naming::image_output_name(&files[0].path, extension, now),
+            })
+        }
+        "images.compress" => {
+            let (label, extensions, extension) =
+                compression_output_spec(files[0].extension.as_deref()).ok_or_else(|| {
+                    "Compression supports PNG, JPEG, and WebP images only.".to_string()
+                })?;
+            Ok(SaveDialogSpec {
+                title: "Save compressed image",
+                filter_label: label,
+                filter_extensions: extensions,
+                extension: extension.to_string(),
+                default_name: naming::image_compression_output_name(&files[0].path, extension, now),
+            })
+        }
+        "images.resize" => {
+            let (label, extensions, extension) =
+                compression_output_spec(files[0].extension.as_deref()).ok_or_else(|| {
+                    "Resizing supports PNG, JPEG, and WebP images only.".to_string()
+                })?;
+            Ok(SaveDialogSpec {
+                title: "Save resized image",
+                filter_label: label,
+                filter_extensions: extensions,
+                extension: extension.to_string(),
+                default_name: naming::image_resize_output_name(&files[0].path, extension, now),
+            })
+        }
+        "archive.create_zip" => Ok(SaveDialogSpec {
+            title: "Save ZIP archive",
+            filter_label: "ZIP archive",
+            filter_extensions: vec!["zip"],
+            extension: "zip".to_string(),
+            default_name: archive_default_name(files, now),
+        }),
+        _ => {
+            let compression_preset = if action_id == "pdf.compress" {
+                let preset = preset
+                    .ok_or_else(|| "Choose a compression preset first.".to_string())?;
+                Some(
+                    compress::CompressionPreset::parse(preset)
+                        .ok_or_else(|| "Choose a valid compression preset.".to_string())?,
+                )
+            } else {
+                None
+            };
+            let default_name = naming::default_output_name(action_id, compression_preset, now)
+                .ok_or_else(|| "This action does not use a single output file.".to_string())?;
+            Ok(SaveDialogSpec {
+                title: "Save PDF",
+                filter_label: "PDF",
+                filter_extensions: vec!["pdf"],
+                extension: "pdf".to_string(),
+                default_name,
+            })
+        }
+    }
+}
+
 #[tauri::command]
 pub(crate) async fn choose_output(
     app: AppHandle,
@@ -187,74 +273,20 @@ pub(crate) async fn choose_output(
         return Err("Add files before choosing an output.".to_string());
     }
 
-    let (title, filter_label, filter_extensions, extension, default_name): (
-        &str,
-        &str,
-        Vec<&str>,
-        String,
-        String,
-    ) = if action_id == "images.convert_format" {
-        let format = format
-            .as_deref()
-            .and_then(image_conversion::ImageFormat::parse)
-            .ok_or_else(|| "Choose an output format first.".to_string())?;
-        let extension = format.extension();
-        (
-            "Save image",
-            format.label(),
-            vec![extension],
-            extension.to_string(),
-            naming::image_output_name(&files[0].path, extension, Local::now()),
-        )
-    } else if action_id == "images.compress" {
-        let (label, extensions, extension) =
-            compression_output_spec(files[0].extension.as_deref()).ok_or_else(|| {
-                "Compression supports PNG, JPEG, and WebP images only.".to_string()
-            })?;
-        (
-            "Save compressed image",
-            label,
-            extensions,
-            extension.to_string(),
-            naming::image_compression_output_name(&files[0].path, extension, Local::now()),
-        )
-    } else if action_id == "images.resize" {
-        let (label, extensions, extension) =
-            compression_output_spec(files[0].extension.as_deref()).ok_or_else(|| {
-                "Resizing supports PNG, JPEG, and WebP images only.".to_string()
-            })?;
-        (
-            "Save resized image",
-            label,
-            extensions,
-            extension.to_string(),
-            naming::image_resize_output_name(&files[0].path, extension, Local::now()),
-        )
-    } else if action_id == "archive.create_zip" {
-        (
-            "Save ZIP archive",
-            "ZIP archive",
-            vec!["zip"],
-            "zip".to_string(),
-            archive_default_name(&files, Local::now()),
-        )
-    } else {
-        let compression_preset = if action_id == "pdf.compress" {
-            let preset = preset
-                .as_deref()
-                .ok_or_else(|| "Choose a compression preset first.".to_string())?;
-            Some(
-                compress::CompressionPreset::parse(preset)
-                    .ok_or_else(|| "Choose a valid compression preset.".to_string())?,
-            )
-        } else {
-            None
-        };
-        let default_name =
-            naming::default_output_name(&action_id, compression_preset, Local::now())
-                .ok_or_else(|| "This action does not use a single output file.".to_string())?;
-        ("Save PDF", "PDF", vec!["pdf"], "pdf".to_string(), default_name)
-    };
+    let spec = save_dialog_spec(
+        &action_id,
+        &files,
+        preset.as_deref(),
+        format.as_deref(),
+        Local::now(),
+    )?;
+    let SaveDialogSpec {
+        title,
+        filter_label,
+        filter_extensions,
+        extension,
+        default_name,
+    } = spec;
 
     state.dialog_open.store(true, Ordering::SeqCst);
 
