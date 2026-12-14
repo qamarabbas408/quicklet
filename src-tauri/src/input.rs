@@ -125,6 +125,29 @@ pub(crate) struct IngestOutcome {
     pub(crate) accepted: usize,
 }
 
+async fn run_picker<T, F>(app: &AppHandle, pick: F) -> Result<Option<T>, String>
+where
+    T: Send + 'static,
+    F: FnOnce(std::sync::mpsc::Sender<Option<T>>) + Send + 'static,
+{
+    app.state::<InputState>()
+        .dialog_open
+        .store(true, Ordering::SeqCst);
+
+    let (sender, receiver) = std::sync::mpsc::channel();
+    pick(sender);
+
+    let received =
+        tauri::async_runtime::spawn_blocking(move || receiver.recv().ok().flatten()).await;
+
+    app.state::<InputState>()
+        .dialog_open
+        .store(false, Ordering::SeqCst);
+    note_menu_shown(app);
+
+    received.map_err(|error| error.to_string())
+}
+
 #[tauri::command]
 pub(crate) async fn pick_input_files(
     app: AppHandle,
@@ -157,34 +180,24 @@ pub(crate) async fn pick_input_files(
         }
     }
 
-    app.state::<InputState>()
-        .dialog_open
-        .store(true, Ordering::SeqCst);
+    let filter = filter_for_action(&action_id);
+    let dialog_app = app.clone();
+    let picked = run_picker(&app, move |sender| {
+        let mut dialog = dialog_app
+            .dialog()
+            .file()
+            .set_title("Select files")
+            .set_parent(&window);
 
-    let mut dialog = app
-        .dialog()
-        .file()
-        .set_title("Select files")
-        .set_parent(&window);
+        if let Some((name, extensions)) = filter {
+            dialog = dialog.add_filter(name, extensions);
+        }
 
-    if let Some((name, extensions)) = filter_for_action(&action_id) {
-        dialog = dialog.add_filter(name, extensions);
-    }
-
-    let (sender, receiver) = std::sync::mpsc::channel();
-    dialog.pick_files(move |paths| {
-        let _ = sender.send(paths);
-    });
-
-    let received =
-        tauri::async_runtime::spawn_blocking(move || receiver.recv().ok().flatten()).await;
-
-    app.state::<InputState>()
-        .dialog_open
-        .store(false, Ordering::SeqCst);
-    note_menu_shown(&app);
-
-    let picked = received.map_err(|error| error.to_string())?;
+        dialog.pick_files(move |paths| {
+            let _ = sender.send(paths);
+        });
+    })
+    .await?;
     let Some(file_paths) = picked else {
         return Ok(None);
     };
@@ -242,30 +255,19 @@ pub(crate) async fn pick_input_folder(
         }
     }
 
-    app.state::<InputState>()
-        .dialog_open
-        .store(true, Ordering::SeqCst);
+    let dialog_app = app.clone();
+    let picked = run_picker(&app, move |sender| {
+        let dialog = dialog_app
+            .dialog()
+            .file()
+            .set_title("Select folder")
+            .set_parent(&window);
 
-    let dialog = app
-        .dialog()
-        .file()
-        .set_title("Select folder")
-        .set_parent(&window);
-
-    let (sender, receiver) = std::sync::mpsc::channel();
-    dialog.pick_folder(move |path| {
-        let _ = sender.send(path);
-    });
-
-    let received =
-        tauri::async_runtime::spawn_blocking(move || receiver.recv().ok().flatten()).await;
-
-    app.state::<InputState>()
-        .dialog_open
-        .store(false, Ordering::SeqCst);
-    note_menu_shown(&app);
-
-    let picked = received.map_err(|error| error.to_string())?;
+        dialog.pick_folder(move |path| {
+            let _ = sender.send(path);
+        });
+    })
+    .await?;
     let Some(path) = picked else {
         return Ok(None);
     };
