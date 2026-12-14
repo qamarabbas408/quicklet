@@ -5,6 +5,7 @@ pub mod image_compression;
 pub mod image_conversion;
 pub mod image_metadata;
 pub mod image_resize;
+mod input;
 pub mod merge;
 pub mod naming;
 pub mod operation;
@@ -18,10 +19,9 @@ pub mod split;
 pub(crate) mod test_images;
 
 use chrono::Local;
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewWindow, WindowEvent};
@@ -30,15 +30,15 @@ use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut,
 use tauri_plugin_opener::OpenerExt;
 
 use operation::{OperationTarget, run_operation};
-use actions::{
-    ActionInfo, accepts_folders, category_actions, extension_is_allowed, filter_for_action,
-    find_action, max_files_for_action,
+use actions::{ActionInfo, category_actions, find_action};
+use input::{
+    DragState, InputFile, InputState, UNAVAILABLE_ACTION, action_files, clear_input_state,
+    ensure_not_converting, handle_file_drop, input_paths, selected_action, selected_files,
+    selected_output, single_input_path,
 };
-#[cfg(test)]
-use actions::MAX_INPUT_FILES;
 
 
-const MENU_WINDOW_LABEL: &str = "main";
+pub(crate) const MENU_WINDOW_LABEL: &str = "main";
 const DEFAULT_MENU_SIZE: f64 = 440.0;
 const POSITION_MARGIN_LOGICAL: f64 = 8.0;
 const BLUR_GRACE_PERIOD: Duration = Duration::from_millis(350);
@@ -72,19 +72,6 @@ struct ShortcutStatus {
     error: Option<String>,
 }
 
-#[derive(Default)]
-struct InputState {
-    next_id: Mutex<u64>,
-    action_id: Mutex<Option<String>>,
-    files: Mutex<Vec<InputFile>>,
-    output_path: Mutex<Option<PathBuf>>,
-    split_output_dir: Mutex<Option<PathBuf>>,
-    last_output: Mutex<Option<PathBuf>>,
-    last_output_directory: Mutex<Option<PathBuf>>,
-    dialog_open: AtomicBool,
-    drop_mode: AtomicBool,
-    conversion_in_progress: AtomicBool,
-}
 
 #[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -262,64 +249,6 @@ impl Drop for ConversionBusyGuard {
     }
 }
 
-fn ensure_not_converting(state: &InputState) -> Result<(), String> {
-    if state.conversion_in_progress.load(Ordering::SeqCst) {
-        Err("A conversion is already running.".to_string())
-    } else {
-        Ok(())
-    }
-}
-
-const UNAVAILABLE_ACTION: &str = "This action is not available yet.";
-
-fn selected_action(state: &InputState) -> Result<String, String> {
-    state
-        .action_id
-        .lock()
-        .map(|action_id| action_id.clone())
-        .unwrap_or(None)
-        .ok_or_else(|| "Choose an action first.".to_string())
-}
-
-fn selected_files(state: &InputState) -> Vec<InputFile> {
-    state
-        .files
-        .lock()
-        .map(|files| files.clone())
-        .unwrap_or_default()
-}
-
-fn selected_output(state: &InputState) -> Result<PathBuf, String> {
-    state
-        .output_path
-        .lock()
-        .map(|output| output.clone())
-        .unwrap_or(None)
-        .ok_or_else(|| "Choose an output destination first.".to_string())
-}
-
-/// Returns the selected files when `action_id` is the active action and no
-/// conversion is running.
-fn action_files(app: &AppHandle, action_id: &str) -> Result<Vec<InputFile>, String> {
-    let state = app.state::<InputState>();
-    ensure_not_converting(&state)?;
-    if selected_action(&state)? != action_id {
-        return Err(UNAVAILABLE_ACTION.to_string());
-    }
-    Ok(selected_files(&state))
-}
-
-fn single_input_path(app: &AppHandle, action_id: &str, count_error: &str) -> Result<PathBuf, String> {
-    match action_files(app, action_id)?.as_slice() {
-        [file] => Ok(file.path.clone()),
-        _ => Err(count_error.to_string()),
-    }
-}
-
-fn input_paths(files: &[InputFile]) -> Vec<PathBuf> {
-    files.iter().map(|file| file.path.clone()).collect()
-}
-
 fn file_name_and_directory(path: &Path) -> (String, String) {
     let name = path
         .file_name()
@@ -349,7 +278,7 @@ fn file_result(output: &Path, pages: usize, bytes_written: u64) -> ConversionRes
 }
 
 /// Forgets the chosen destination and the last result.
-fn clear_outputs(state: &InputState) {
+pub(crate) fn clear_outputs(state: &InputState) {
     if let Ok(mut output_path) = state.output_path.lock() {
         *output_path = None;
     }
@@ -424,44 +353,6 @@ struct RotateSourceInfo {
     max_input_bytes: u64,
 }
 
-#[derive(Clone, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct InputFile {
-    id: u64,
-    name: String,
-    extension: Option<String>,
-    kind: String,
-    size: Option<u64>,
-    is_directory: bool,
-    #[serde(skip)]
-    #[allow(dead_code)]
-    path: PathBuf,
-}
-
-#[derive(Clone, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct InputSelection {
-    action_id: String,
-    files: Vec<InputFile>,
-    limit: usize,
-    duplicates: usize,
-    limit_skipped: usize,
-    rejected: usize,
-    accepts_folders: bool,
-}
-
-#[derive(Clone, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct DragState {
-    active: bool,
-    count: usize,
-}
-
-struct IngestOutcome {
-    selection: InputSelection,
-    accepted: usize,
-}
-
 fn menu_shortcut() -> Shortcut {
     #[cfg(target_os = "macos")]
     let modifiers = Modifiers::SUPER | Modifiers::SHIFT;
@@ -517,176 +408,8 @@ fn get_menu_status(app: AppHandle) -> ShortcutStatus {
         .unwrap_or_else(|poisoned| poisoned.into_inner().clone())
 }
 
-#[tauri::command]
-async fn pick_input_files(
-    app: AppHandle,
-    window: WebviewWindow,
-    append: bool,
-) -> Result<Option<InputSelection>, String> {
-    ensure_not_converting(&app.state::<InputState>())?;
 
-    let action_id = app
-        .state::<InputState>()
-        .action_id
-        .lock()
-        .map(|action_id| action_id.clone())
-        .unwrap_or(None)
-        .ok_or_else(|| "Choose an action first.".to_string())?;
 
-    if append {
-        let current_count = app
-            .state::<InputState>()
-            .files
-            .lock()
-            .map(|files| files.len())
-            .unwrap_or(0);
-        let limit = max_files_for_action(&action_id);
-        if current_count >= limit {
-            return Err(format!(
-                "Maximum of {limit} {} reached. Remove a file first.",
-                if limit == 1 { "file" } else { "files" }
-            ));
-        }
-    }
-
-    app.state::<InputState>()
-        .dialog_open
-        .store(true, Ordering::SeqCst);
-
-    let mut dialog = app
-        .dialog()
-        .file()
-        .set_title("Select files")
-        .set_parent(&window);
-
-    if let Some((name, extensions)) = filter_for_action(&action_id) {
-        dialog = dialog.add_filter(name, extensions);
-    }
-
-    let (sender, receiver) = std::sync::mpsc::channel();
-    dialog.pick_files(move |paths| {
-        let _ = sender.send(paths);
-    });
-
-    let received =
-        tauri::async_runtime::spawn_blocking(move || receiver.recv().ok().flatten()).await;
-
-    app.state::<InputState>()
-        .dialog_open
-        .store(false, Ordering::SeqCst);
-    note_menu_shown(&app);
-
-    let picked = received.map_err(|error| error.to_string())?;
-    let Some(file_paths) = picked else {
-        return Ok(None);
-    };
-    if file_paths.is_empty() {
-        return Ok(None);
-    }
-
-    let paths: Vec<PathBuf> = file_paths
-        .into_iter()
-        .filter_map(|path| path.into_path().ok())
-        .collect();
-    if paths.is_empty() {
-        return Ok(None);
-    }
-
-    let state = app.state::<InputState>();
-    let outcome = ingest_paths(&state, &action_id, paths, append);
-
-    if !append && outcome.accepted == 0 {
-        return Err("No readable files were selected.".to_string());
-    }
-
-    Ok(Some(outcome.selection))
-}
-
-#[tauri::command]
-async fn pick_input_folder(
-    app: AppHandle,
-    window: WebviewWindow,
-    append: bool,
-) -> Result<Option<InputSelection>, String> {
-    ensure_not_converting(&app.state::<InputState>())?;
-
-    let action_id = app
-        .state::<InputState>()
-        .action_id
-        .lock()
-        .map(|action_id| action_id.clone())
-        .unwrap_or(None)
-        .ok_or_else(|| "Choose an action first.".to_string())?;
-    if !accepts_folders(&action_id) {
-        return Err("This action does not accept folders.".to_string());
-    }
-
-    if append {
-        let current_count = app
-            .state::<InputState>()
-            .files
-            .lock()
-            .map(|files| files.len())
-            .unwrap_or(0);
-        let limit = max_files_for_action(&action_id);
-        if current_count >= limit {
-            return Err(format!("Maximum of {limit} items reached. Remove an item first."));
-        }
-    }
-
-    app.state::<InputState>()
-        .dialog_open
-        .store(true, Ordering::SeqCst);
-
-    let dialog = app
-        .dialog()
-        .file()
-        .set_title("Select folder")
-        .set_parent(&window);
-
-    let (sender, receiver) = std::sync::mpsc::channel();
-    dialog.pick_folder(move |path| {
-        let _ = sender.send(path);
-    });
-
-    let received =
-        tauri::async_runtime::spawn_blocking(move || receiver.recv().ok().flatten()).await;
-
-    app.state::<InputState>()
-        .dialog_open
-        .store(false, Ordering::SeqCst);
-    note_menu_shown(&app);
-
-    let picked = received.map_err(|error| error.to_string())?;
-    let Some(path) = picked else {
-        return Ok(None);
-    };
-    let path = path.into_path().map_err(|error| error.to_string())?;
-
-    let state = app.state::<InputState>();
-    let outcome = ingest_paths(&state, &action_id, vec![path], append);
-    if !append && outcome.accepted == 0 {
-        return Err("No readable folder was selected.".to_string());
-    }
-    Ok(Some(outcome.selection))
-}
-
-#[tauri::command]
-fn set_drop_mode(app: AppHandle, active: bool) -> Result<(), String> {
-    if active {
-        ensure_not_converting(&app.state::<InputState>())?;
-    }
-
-    app.state::<InputState>()
-        .drop_mode
-        .store(active, Ordering::SeqCst);
-
-    if !active {
-        note_menu_shown(&app);
-    }
-
-    Ok(())
-}
 
 #[tauri::command]
 fn get_category_actions(category_id: String) -> Vec<ActionInfo> {
@@ -720,36 +443,7 @@ fn start_action(app: AppHandle, action_id: String) -> Result<ActionInfo, String>
     Ok(action)
 }
 
-#[tauri::command]
-fn get_input(app: AppHandle) -> InputSelection {
-    input_snapshot(&app.state::<InputState>())
-}
 
-#[tauri::command]
-fn reorder_input(app: AppHandle, ids: Vec<u64>) -> Result<InputSelection, String> {
-    let state = app.state::<InputState>();
-    ensure_not_converting(&state)?;
-    let mut files = state
-        .files
-        .lock()
-        .map_err(|_| "Input state is unavailable.".to_string())?;
-    let mut by_id: HashMap<u64, InputFile> = files.drain(..).map(|file| (file.id, file)).collect();
-    let mut ordered = Vec::with_capacity(by_id.len());
-
-    for id in ids {
-        if let Some(file) = by_id.remove(&id) {
-            ordered.push(file);
-        }
-    }
-
-    let mut remaining: Vec<InputFile> = by_id.into_values().collect();
-    remaining.sort_by_key(|file| file.id);
-    ordered.extend(remaining);
-    *files = ordered;
-    drop(files);
-
-    Ok(input_snapshot(&state))
-}
 
 #[tauri::command]
 async fn choose_output(
@@ -1755,190 +1449,10 @@ fn ensure_extension(path: PathBuf, extension: &str) -> PathBuf {
     }
 }
 
-fn ingest_paths(
-    state: &InputState,
-    action_id: &str,
-    paths: Vec<PathBuf>,
-    append: bool,
-) -> IngestOutcome {
-    let existing = if append {
-        state
-            .files
-            .lock()
-            .map(|files| files.clone())
-            .unwrap_or_default()
-    } else {
-        Vec::new()
-    };
-    let limit = max_files_for_action(action_id);
-    let capacity = if append {
-        limit.saturating_sub(existing.len())
-    } else {
-        limit
-    };
-
-    let mut next_id = state.next_id.lock().map(|id| *id).unwrap_or(0);
-    let mut new_files: Vec<InputFile> = Vec::new();
-    let mut duplicates: usize = 0;
-    let mut limit_skipped: usize = 0;
-    let mut rejected: usize = 0;
-
-    for path in paths {
-        let metadata = std::fs::metadata(&path).ok();
-        let is_directory = metadata
-            .as_ref()
-            .map(|metadata| metadata.is_dir())
-            .unwrap_or(false);
-
-        if is_directory && !accepts_folders(action_id) {
-            rejected += 1;
-            continue;
-        }
-
-        let extension = path
-            .extension()
-            .map(|extension| extension.to_string_lossy().to_lowercase());
-        if is_directory {
-            let name = path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_else(|| path.display().to_string());
-            if existing.iter().any(|file| file.path == path)
-                || new_files.iter().any(|file| file.path == path)
-            {
-                duplicates += 1;
-                continue;
-            }
-            if new_files.len() >= capacity {
-                limit_skipped += 1;
-                continue;
-            }
-            let id = next_id;
-            next_id += 1;
-            new_files.push(InputFile {
-                id,
-                name,
-                kind: "Folder".to_string(),
-                extension: None,
-                size: None,
-                is_directory: true,
-                path,
-            });
-            continue;
-        }
-
-        if !extension_is_allowed(action_id, extension.as_deref()) {
-            rejected += 1;
-            continue;
-        }
-
-        if existing.iter().any(|file| file.path == path)
-            || new_files.iter().any(|file| file.path == path)
-        {
-            duplicates += 1;
-            continue;
-        }
-
-        if new_files.len() >= capacity {
-            limit_skipped += 1;
-            continue;
-        }
-
-        let name = path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| path.display().to_string());
-        let size = metadata.map(|metadata| metadata.len());
-        let id = next_id;
-        next_id += 1;
-
-        new_files.push(InputFile {
-            id,
-            name,
-            kind: describe_kind(extension.as_deref()),
-            extension,
-            size,
-            is_directory: false,
-            path,
-        });
-    }
-
-    let accepted = new_files.len();
-
-    if append || accepted > 0 {
-        if let Ok(mut counter) = state.next_id.lock() {
-            *counter = next_id;
-        }
-        if append {
-            if let Ok(mut stored_files) = state.files.lock() {
-                stored_files.extend(new_files);
-            }
-        } else if let Ok(mut stored_files) = state.files.lock() {
-            *stored_files = new_files;
-        }
-        if let Ok(mut stored_action) = state.action_id.lock() {
-            *stored_action = Some(action_id.to_string());
-        }
-        clear_outputs(state);
-    }
-
-    let mut selection = input_snapshot(state);
-    selection.duplicates = duplicates;
-    selection.limit_skipped = limit_skipped;
-    selection.rejected = rejected;
-
-    IngestOutcome {
-        selection,
-        accepted,
-    }
-}
 
 
-fn handle_file_drop(app: &AppHandle, paths: Vec<PathBuf>) {
-    if paths.is_empty() {
-        return;
-    }
 
-    let state = app.state::<InputState>();
-    let action_id = state
-        .action_id
-        .lock()
-        .map(|action_id| action_id.clone())
-        .unwrap_or(None);
-
-    state.drop_mode.store(false, Ordering::SeqCst);
-
-    let Some(action_id) = action_id else {
-        if let Some(window) = app.get_webview_window(MENU_WINDOW_LABEL) {
-            let _ = window.emit(
-                "input-drag",
-                DragState {
-                    active: false,
-                    count: 0,
-                },
-            );
-        }
-        return;
-    };
-
-    let outcome = ingest_paths(&state, &action_id, paths, true);
-
-    note_menu_shown(app);
-    focus_menu(app);
-
-    if let Some(window) = app.get_webview_window(MENU_WINDOW_LABEL) {
-        let _ = window.emit("input-updated", &outcome.selection);
-        let _ = window.emit(
-            "input-drag",
-            DragState {
-                active: false,
-                count: 0,
-            },
-        );
-    }
-}
-
-fn focus_menu(app: &AppHandle) {
+pub(crate) fn focus_menu(app: &AppHandle) {
     #[cfg(target_os = "macos")]
     if let Ok(panel) = menu_panel(app) {
         panel.show_and_make_key();
@@ -1958,70 +1472,9 @@ fn focus_menu(app: &AppHandle) {
     }
 }
 
-#[tauri::command]
-fn remove_input_file(app: AppHandle, id: u64) -> Result<InputSelection, String> {
-    let state = app.state::<InputState>();
-    ensure_not_converting(&state)?;
 
-    if let Ok(mut files) = state.files.lock() {
-        files.retain(|file| file.id != id);
-    }
-    clear_outputs(&state);
 
-    Ok(input_snapshot(&state))
-}
 
-#[tauri::command]
-fn clear_input(app: AppHandle) -> Result<(), String> {
-    let state = app.state::<InputState>();
-    ensure_not_converting(&state)?;
-
-    if let Ok(mut files) = state.files.lock() {
-        files.clear();
-    }
-    clear_outputs(&state);
-
-    Ok(())
-}
-
-fn input_snapshot(state: &InputState) -> InputSelection {
-    let action_id = state
-        .action_id
-        .lock()
-        .map(|action_id| action_id.clone())
-        .unwrap_or(None)
-        .unwrap_or_default();
-    let files = state
-        .files
-        .lock()
-        .map(|files| files.clone())
-        .unwrap_or_default();
-
-    let limit = max_files_for_action(&action_id);
-    InputSelection {
-        action_id: action_id.clone(),
-        files,
-        limit,
-        duplicates: 0,
-        limit_skipped: 0,
-        rejected: 0,
-        accepts_folders: accepts_folders(&action_id),
-    }
-}
-
-fn clear_input_state(state: &InputState) {
-    if state.conversion_in_progress.load(Ordering::SeqCst) {
-        return;
-    }
-
-    if let Ok(mut files) = state.files.lock() {
-        files.clear();
-    }
-    if let Ok(mut action_id) = state.action_id.lock() {
-        *action_id = None;
-    }
-    clear_outputs(state);
-}
 
 fn split_input_path(app: &AppHandle) -> Result<PathBuf, String> {
     single_input_path(app, "pdf.split", "Select exactly one PDF to split.")
@@ -2044,24 +1497,6 @@ fn archive_default_name(files: &[InputFile], now: chrono::DateTime<Local>) -> St
     naming::archive_output_name(stem, now)
 }
 
-fn describe_kind(extension: Option<&str>) -> String {
-    match extension {
-        Some("png") => "PNG image".to_string(),
-        Some("jpg" | "jpeg") => "JPEG image".to_string(),
-        Some("webp") => "WebP image".to_string(),
-        Some("gif") => "GIF image".to_string(),
-        Some("bmp") => "BMP image".to_string(),
-        Some("tif" | "tiff") => "TIFF image".to_string(),
-        Some("heic") => "HEIC image".to_string(),
-        Some("avif") => "AVIF image".to_string(),
-        Some("svg") => "SVG image".to_string(),
-        Some("pdf") => "PDF document".to_string(),
-        Some("doc" | "docx" | "odt" | "rtf") => "Document".to_string(),
-        Some("txt" | "md" | "markdown") => "Text document".to_string(),
-        Some(extension) => format!("{} file", extension.to_uppercase()),
-        None => "File".to_string(),
-    }
-}
 
 fn menu_window(app: &AppHandle) -> Result<WebviewWindow, String> {
     app.get_webview_window(MENU_WINDOW_LABEL)
@@ -2161,7 +1596,7 @@ fn menu_logical_size(app: &AppHandle) -> (f64, f64) {
         .unwrap_or((DEFAULT_MENU_SIZE, DEFAULT_MENU_SIZE))
 }
 
-fn note_menu_shown(app: &AppHandle) {
+pub(crate) fn note_menu_shown(app: &AppHandle) {
     if let Ok(mut last_shown_at) = app.state::<MenuState>().last_shown_at.lock() {
         *last_shown_at = Some(Instant::now());
     }
@@ -2397,15 +1832,15 @@ pub fn run() {
             operation::cancel_operation,
             dismiss_menu,
             get_menu_status,
-            pick_input_files,
-            pick_input_folder,
-            remove_input_file,
-            clear_input,
-            set_drop_mode,
+            input::pick_input_files,
+            input::pick_input_folder,
+            input::remove_input_file,
+            input::clear_input,
+            input::set_drop_mode,
             get_category_actions,
             start_action,
-            get_input,
-            reorder_input,
+            input::get_input,
+            input::reorder_input,
             choose_output,
             choose_output_directory,
             convert_to_pdf,
@@ -2452,12 +1887,23 @@ pub fn run() {
 }
 
 #[cfg(test)]
+pub(crate) fn test_dir(name: &str) -> std::path::PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock should be after epoch")
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!(
+        "quicklet-test-{name}-{}-{nanos}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).expect("test directory should be created");
+    dir
+}
+
+#[cfg(test)]
 mod tests {
-    use super::{
-        BLUR_GRACE_PERIOD, InputState, compute_menu_position, ensure_not_converting,
-        should_hide_on_blur,
-    };
-    use std::sync::atomic::Ordering;
+    use super::{BLUR_GRACE_PERIOD, compute_menu_position, should_hide_on_blur};
+    use crate::test_dir;
     use std::time::Instant;
 
     const WINDOW: (u32, u32) = (440, 440);
@@ -2518,70 +1964,10 @@ mod tests {
     }
 
 
-    #[test]
-    fn describes_common_file_kinds() {
-        assert_eq!(super::describe_kind(Some("png")), "PNG image");
-        assert_eq!(super::describe_kind(Some("jpeg")), "JPEG image");
-        assert_eq!(super::describe_kind(Some("pdf")), "PDF document");
-        assert_eq!(super::describe_kind(Some("xyz")), "XYZ file");
-        assert_eq!(super::describe_kind(None), "File");
-    }
-
-    fn test_dir(name: &str) -> std::path::PathBuf {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("clock should be after epoch")
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!(
-            "quicklet-test-{name}-{}-{nanos}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&dir).expect("test directory should be created");
-        dir
-    }
 
 
-    #[test]
-    fn ingestion_rejects_unsupported_files_and_directories() {
-        let dir = test_dir("reject");
-        let image = dir.join("photo.png");
-        let document = dir.join("document.pdf");
-        let folder = dir.join("folder");
-        std::fs::write(&image, b"x").expect("image should be written");
-        std::fs::write(&document, b"x").expect("document should be written");
-        std::fs::create_dir(&folder).expect("folder should be created");
 
-        let state = super::InputState::default();
-        let outcome = super::ingest_paths(
-            &state,
-            "images.convert_to_pdf",
-            vec![image.clone(), document, folder],
-            false,
-        );
 
-        assert_eq!(outcome.accepted, 1);
-        assert_eq!(outcome.selection.rejected, 2);
-        assert_eq!(outcome.selection.files.len(), 1);
-        assert_eq!(outcome.selection.files[0].name, "photo.png");
-        assert_eq!(outcome.selection.files[0].kind, "PNG image");
-
-        std::fs::remove_dir_all(dir).expect("test directory should be removed");
-    }
-
-    #[test]
-    fn busy_guard_rejects_duplicate_conversion_work() {
-        let state = InputState::default();
-        assert!(ensure_not_converting(&state).is_ok());
-
-        state.conversion_in_progress.store(true, Ordering::SeqCst);
-        assert!(matches!(
-            ensure_not_converting(&state),
-            Err(message) if message == "A conversion is already running."
-        ));
-
-        state.conversion_in_progress.store(false, Ordering::SeqCst);
-        assert!(ensure_not_converting(&state).is_ok());
-    }
 
     #[test]
     fn ensure_extension_adds_only_when_missing() {
@@ -2638,123 +2024,7 @@ mod tests {
     }
 
 
-    #[test]
-    fn archive_actions_and_folder_ingestion_are_enabled() {
-        let archive_actions = super::category_actions("compress");
-        assert!(
-            archive_actions
-                .iter()
-                .any(|action| action.id == "archive.create_zip" && action.enabled)
-        );
-        assert!(
-            archive_actions
-                .iter()
-                .any(|action| action.id == "archive.extract" && !action.enabled)
-        );
-        assert!(super::accepts_folders("archive.create_zip"));
-        assert_eq!(super::max_files_for_action("archive.create_zip"), 500);
 
-        let dir = test_dir("archive-ingestion");
-        let folder = dir.join("folder");
-        let file = dir.join("note.txt");
-        std::fs::create_dir(&folder).expect("folder should be created");
-        std::fs::write(&file, b"text").expect("file should be written");
-
-        let state = super::InputState::default();
-        let outcome = super::ingest_paths(
-            &state,
-            "archive.create_zip",
-            vec![folder.clone(), file.clone()],
-            false,
-        );
-
-        assert_eq!(outcome.accepted, 2);
-        assert_eq!(outcome.selection.limit, 500);
-        assert!(outcome.selection.accepts_folders);
-        assert!(
-            outcome
-                .selection
-                .files
-                .iter()
-                .any(|item| item.path == folder && item.is_directory)
-        );
-        assert!(
-            outcome
-                .selection
-                .files
-                .iter()
-                .any(|item| item.path == file && !item.is_directory)
-        );
-
-        std::fs::remove_dir_all(dir).expect("test directory should be removed");
-
-        let single = vec![super::InputFile {
-            id: 1,
-            name: "photos".to_string(),
-            extension: None,
-            kind: "Folder".to_string(),
-            size: None,
-            is_directory: true,
-            path: std::path::PathBuf::from("photos"),
-        }];
-        use chrono::TimeZone;
-        let now = chrono::Local.with_ymd_and_hms(2026, 10, 24, 15, 30, 45).single().unwrap();
-        assert_eq!(
-            super::archive_default_name(&single, now),
-            "Quicklet-Create-ZIP-photos-20261024-153045.zip"
-        );
-
-        let multiple = vec![single[0].clone(), single[0].clone()];
-        assert_eq!(
-            super::archive_default_name(&multiple, now),
-            "Quicklet-Create-ZIP-Archive-20261024-153045.zip"
-        );
-    }
-
-    #[test]
-    fn split_ingestion_allows_only_one_pdf() {
-        let dir = test_dir("split-limit");
-        let first = dir.join("first.pdf");
-        let second = dir.join("second.pdf");
-        std::fs::write(&first, b"x").expect("first PDF should be written");
-        std::fs::write(&second, b"x").expect("second PDF should be written");
-
-        let state = super::InputState::default();
-        let outcome = super::ingest_paths(
-            &state,
-            "pdf.split",
-            vec![first.clone(), second.clone()],
-            false,
-        );
-
-        assert_eq!(outcome.accepted, 1);
-        assert_eq!(outcome.selection.files.len(), 1);
-        assert_eq!(outcome.selection.limit, 1);
-        assert_eq!(outcome.selection.limit_skipped, 1);
-
-        let compress_state = super::InputState::default();
-        let compress_outcome =
-            super::ingest_paths(
-                &compress_state,
-                "pdf.compress",
-                vec![first.clone(), second.clone()],
-                false,
-            );
-        assert_eq!(compress_outcome.accepted, 1);
-        assert_eq!(compress_outcome.selection.limit, 1);
-        assert_eq!(compress_outcome.selection.limit_skipped, 1);
-
-        for action in ["pdf.extract_pages", "pdf.delete_pages", "pdf.rotate_pages"] {
-            let state = super::InputState::default();
-            let outcome =
-                super::ingest_paths(&state, action, vec![first.clone(), second.clone()], false);
-            assert_eq!(outcome.accepted, 1);
-            assert_eq!(outcome.selection.limit, 1);
-            assert_eq!(outcome.selection.limit_skipped, 1);
-        }
-
-        std::fs::remove_dir_all(dir).expect("test directory should be removed");
-    }
 
     #[test]
     fn normalizes_pdf_output_paths() {
@@ -2768,42 +2038,5 @@ mod tests {
         );
     }
 
-    #[test]
-    fn ingestion_enforces_limit_and_deduplicates() {
-        let dir = test_dir("limit");
-        let mut paths = Vec::new();
-        for index in 0..10 {
-            let path = dir.join(format!("image-{index}.png"));
-            std::fs::write(&path, b"x").expect("image should be written");
-            paths.push(path);
-        }
-
-        let state = super::InputState::default();
-        let outcome = super::ingest_paths(&state, "images.convert_to_pdf", paths.clone(), false);
-
-        assert_eq!(outcome.accepted, super::MAX_INPUT_FILES);
-        assert_eq!(outcome.selection.files.len(), super::MAX_INPUT_FILES);
-        assert_eq!(outcome.selection.limit_skipped, 2);
-
-        let dedupe_state = super::InputState::default();
-        let first = super::ingest_paths(
-            &dedupe_state,
-            "images.convert_to_pdf",
-            vec![paths[0].clone(), paths[1].clone()],
-            false,
-        );
-        assert_eq!(first.accepted, 2);
-
-        let second = super::ingest_paths(
-            &dedupe_state,
-            "images.convert_to_pdf",
-            vec![paths[1].clone(), paths[2].clone()],
-            true,
-        );
-        assert_eq!(second.selection.files.len(), 3);
-        assert_eq!(second.selection.duplicates, 1);
-
-        std::fs::remove_dir_all(dir).expect("test directory should be removed");
-    }
 
 }
