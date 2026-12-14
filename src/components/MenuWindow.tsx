@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { AboutPanel } from "./AboutPanel";
@@ -41,7 +41,11 @@ import type {
   SplitPlan,
   SplitSourceInfo,
 } from "../lib/actions";
-import { IMAGE_BACKGROUNDS } from "../lib/actions";
+import {
+  actionConfig,
+  type RunContext,
+  type SettingsKey,
+} from "../lib/actionConfig";
 import { APP_NAME, IS_TAURI } from "../lib/constants";
 import { derivedHeight, derivedWidth, parseDimension, percentageDimensions } from "../lib/resize";
 import type { InputSelection } from "../lib/input";
@@ -153,6 +157,29 @@ export function MenuWindow() {
   const [operationProgress, setOperationProgress] =
     useState<OperationProgress | null>(null);
   const [isCancellingOperation, setIsCancellingOperation] = useState(false);
+
+  const config = selectedOperation
+    ? actionConfig[selectedOperation.id] ?? null
+    : null;
+  const runContext: RunContext = {
+    compressionPreset,
+    imageFormat,
+    imageQuality,
+    imageBackground,
+    imageCompressionSource,
+    imageCompressionQuality,
+    splitMode,
+    splitRanges,
+    pageSelection,
+    rotateTurns,
+    imageResizeMode,
+    imageResizeFilter,
+    imageResizeWidth,
+    imageResizeHeight,
+    imageResizeKeepAspect,
+    imageResizeCropAlignment,
+    imageResizePlan,
+  };
 
   const resetSession = useCallback(() => {
     setStage("radial");
@@ -1062,7 +1089,7 @@ export function MenuWindow() {
     setResultActionError(null);
 
     try {
-      if (selectedOperation?.id === "pdf.split") {
+      if (config?.output === "directory") {
         const info = await invoke<OutputDirectoryInfo | null>(
           "choose_output_directory",
         );
@@ -1070,16 +1097,10 @@ export function MenuWindow() {
           setOutputDirectory(info);
         }
       } else {
-        const info = await invoke<OutputInfo | null>("choose_output", {
-          preset:
-            selectedOperation?.id === "pdf.compress"
-              ? compressionPreset
-              : null,
-          format:
-            selectedOperation?.id === "images.convert_format"
-              ? imageFormat
-              : null,
-        });
+        const args = config?.outputArgs
+          ? config.outputArgs(runContext)
+          : { preset: null, format: null };
+        const info = await invoke<OutputInfo | null>("choose_output", args);
         if (info) {
           setOutputInfo(info);
         }
@@ -1101,66 +1122,11 @@ export function MenuWindow() {
     setOperationProgress(null);
 
     try {
-      let result: ConversionResult;
-      if (selectedOperation?.id === "pdf.split") {
-        result = await invoke<ConversionResult>("split_pdf", {
-          mode: splitMode,
-          ranges: splitMode === "ranges" ? splitRanges : "",
-        });
-      } else if (selectedOperation?.id === "pdf.compress") {
-        result = await invoke<ConversionResult>("compress_pdf", {
-          preset: compressionPreset,
-        });
-      } else if (selectedOperation?.id === "images.convert_format") {
-        const isJpeg = imageFormat === "jpeg";
-        result = await invoke<ConversionResult>("convert_image", {
-          format: imageFormat,
-          quality: isJpeg ? imageQuality : null,
-          background: isJpeg ? IMAGE_BACKGROUNDS[imageBackground].hex : null,
-        });
-      } else if (selectedOperation?.id === "images.compress") {
-        const isJpeg = imageCompressionSource?.format === "jpeg";
-        result = await invoke<ConversionResult>("compress_image", {
-          quality: isJpeg ? imageCompressionQuality : null,
-        });
-      } else if (selectedOperation?.id === "archive.create_zip") {
-        result = await invoke<ConversionResult>("create_zip");
-      } else if (selectedOperation?.id === "images.resize") {
-        result = await invoke<ConversionResult>("resize_image", {
-          options: {
-            mode: imageResizeMode,
-            filter: imageResizeFilter,
-            width: parseDimension(imageResizeWidth),
-            height: parseDimension(imageResizeHeight),
-            keepAspect: imageResizeKeepAspect,
-            cropAlignment: imageResizeCropAlignment,
-          },
-        });
-      } else if (selectedOperation?.id === "pdf.rotate_pages") {
-        const changes = Object.entries(rotateTurns).map(([page, turns]) => ({
-          page: Number(page),
-          turns,
-        }));
-        result = await invoke<ConversionResult>("rotate_pages", {
-          rotations: changes,
-        });
-      } else if (
-        selectedOperation?.id === "pdf.extract_pages" ||
-        selectedOperation?.id === "pdf.delete_pages"
-      ) {
-        result = await invoke<ConversionResult>(
-          selectedOperation.id === "pdf.extract_pages"
-            ? "extract_pages"
-            : "delete_pages",
-          { selection: pageSelection },
-        );
-      } else {
-        const command =
-          selectedOperation?.id === "pdf.merge"
-            ? "merge_pdfs"
-            : "convert_to_pdf";
-        result = await invoke<ConversionResult>(command);
-      }
+      const run = config?.run ?? { command: "convert_to_pdf" };
+      const args = run.args?.(runContext);
+      const result = args
+        ? await invoke<ConversionResult>(run.command, args)
+        : await invoke<ConversionResult>(run.command);
       setConversionResult(result);
     } catch (error) {
       const message = String(error);
@@ -1211,31 +1177,36 @@ export function MenuWindow() {
     setConversionResult(null);
     setConversionError(null);
     setResultActionError(null);
-    if (selectedOperation?.id === "pdf.split") {
-      setStage("configure");
-    } else if (selectedOperation?.id === "pdf.compress") {
-      setStage("compression");
-    } else if (selectedOperation?.id === "images.convert_format") {
-      setStage("image");
-    } else if (selectedOperation?.id === "images.compress") {
-      setStage("image-compress");
-    } else if (selectedOperation?.id === "images.resize") {
-      setStage("image-resize");
-    } else if (selectedOperation?.id === "archive.create_zip") {
-      setStage("input");
-    } else if (selectedOperation?.id === "pdf.rotate_pages") {
-      setOutputInfo(null);
-      setOutputError(null);
-      setStage("preview");
-    } else if (
-      selectedOperation?.id === "pdf.extract_pages" ||
-      selectedOperation?.id === "pdf.delete_pages"
-    ) {
-      setOutputInfo(null);
-      setOutputError(null);
-      setStage("pages");
-    } else {
-      setStage("review");
+    switch (config?.settings) {
+      case "split":
+        setStage("configure");
+        break;
+      case "pdfCompression":
+        setStage("compression");
+        break;
+      case "imageFormat":
+        setStage("image");
+        break;
+      case "imageCompression":
+        setStage("image-compress");
+        break;
+      case "imageResize":
+        setStage("image-resize");
+        break;
+      case "rotate":
+        setOutputInfo(null);
+        setOutputError(null);
+        setStage("preview");
+        break;
+      case "pageSelection":
+        setOutputInfo(null);
+        setOutputError(null);
+        setStage("pages");
+        break;
+      default:
+        if (config?.result === "archive") setStage("input");
+        else setStage("review");
+        break;
     }
   };
 
@@ -1288,87 +1259,241 @@ export function MenuWindow() {
     stage === "input" && selectedOperation !== null && inputSelection !== null;
   const showReview =
     stage === "review" && selectedOperation !== null && inputSelection !== null;
-  const showConfigure =
-    stage === "configure" &&
-    selectedOperation !== null &&
-    splitSource !== null &&
-    inputSelection !== null;
-  const showCompression =
-    stage === "compression" &&
-    selectedOperation !== null &&
-    compressSource !== null &&
-    inputSelection !== null;
-  const showPages =
-    stage === "pages" &&
-    selectedOperation !== null &&
-    pageSource !== null &&
-    inputSelection !== null;
-  const showPreview =
-    stage === "preview" &&
-    selectedOperation !== null &&
-    rotateSource !== null &&
-    inputSelection !== null;
-  const showImage =
-    stage === "image" && selectedOperation !== null && imageSource !== null;
-  const showImageCompression =
-    stage === "image-compress" &&
-    selectedOperation !== null &&
-    imageCompressionSource !== null;
-  const showImageResize =
-    stage === "image-resize" &&
-    selectedOperation !== null &&
-    imageResizeSource !== null;
-  const showOutput =
-    stage === "output" && selectedOperation !== null && inputSelection !== null;
-  const isSplit = selectedOperation?.id === "pdf.split";
-  const isMerge = selectedOperation?.id === "pdf.merge";
-  const isCompress = selectedOperation?.id === "pdf.compress";
-  const isImageConvert = selectedOperation?.id === "images.convert_format";
-  const isImageCompress = selectedOperation?.id === "images.compress";
-  const isImageResize = selectedOperation?.id === "images.resize";
-  const isArchiveCreate = selectedOperation?.id === "archive.create_zip";
-  const isExtractPages = selectedOperation?.id === "pdf.extract_pages";
-  const isDeletePages = selectedOperation?.id === "pdf.delete_pages";
-  const isRotate = selectedOperation?.id === "pdf.rotate_pages";
-  const isPageSelection = isExtractPages || isDeletePages;
-  const pageSelectionMode: PageSelectionMode | null = isExtractPages
-    ? "extract"
-    : isDeletePages
-      ? "delete"
+  const pageSelectionMode: PageSelectionMode | null =
+    selectedOperation?.id === "pdf.extract_pages"
+      ? "extract"
+      : selectedOperation?.id === "pdf.delete_pages"
+        ? "delete"
+        : null;
+  const minFiles = config?.minFiles ?? 1;
+  const fileNoun = config?.fileNoun ?? "file";
+  const continueLabel = config?.continueLabel;
+  const isContinuing =
+    config?.settings === "split"
+      ? isInspectingSplit
+      : config?.settings === "pdfCompression"
+        ? isInspectingCompress
+        : config?.settings === "pageSelection"
+          ? isInspectingPages
+          : config?.settings === "rotate"
+            ? isInspectingRotate
+            : config?.settings === "imageFormat"
+              ? isInspectingImage
+              : config?.settings === "imageCompression"
+                ? isInspectingImageCompression
+                : config?.settings === "imageResize"
+                  ? isInspectingImageResize
+                  : false;
+
+  const settingsStageByKey: Record<SettingsKey, Stage> = {
+    imageFormat: "image",
+    imageCompression: "image-compress",
+    imageResize: "image-resize",
+    pdfCompression: "compression",
+    pageSelection: "pages",
+    split: "configure",
+    rotate: "preview",
+  };
+  const activeSettingsKey =
+    config?.settings !== undefined &&
+    stage === settingsStageByKey[config.settings]
+      ? config.settings
       : null;
-  const minFiles =
-    isSplit || isCompress || isPageSelection || isRotate ? 1 : isMerge ? 2 : 1;
-  const fileNoun =
-    isSplit || isCompress || isPageSelection || isRotate
-      ? "PDF"
-      : isMerge
-        ? "PDFs"
-        : isImageConvert
-          ? "image"
-          : isImageCompress
-            ? "image"
-            : isImageResize
-              ? "image"
-              : isArchiveCreate
-                ? "item"
-                : "images";
-  const continueLabel = isImageConvert
-    ? "Choose format"
-    : isImageCompress
-      ? "Compression settings"
-      : isImageResize
-        ? "Resize settings"
-        : isArchiveCreate
-          ? "Choose destination"
-          : isSplit
-    ? "Configure split"
-    : isCompress
-      ? "Choose preset"
-      : isPageSelection
-        ? "Choose pages"
-        : isRotate
-          ? "Preview pages"
-          : undefined;
+  const settingsPanels: Record<SettingsKey, () => ReactNode> = {
+    split: () =>
+      splitSource ? (
+        <SplitSettings
+          source={splitSource}
+          mode={splitMode}
+          ranges={splitRanges}
+          plan={splitPlan}
+          isPlanning={isPlanning}
+          error={splitPlanError}
+          categoryIcon={selectedAction?.icon}
+          onModeChange={(mode) => {
+            setSplitMode(mode);
+            setIsPlanning(true);
+            setSplitPlanError(null);
+          }}
+          onRangesChange={(value) => {
+            setSplitRanges(value);
+            setIsPlanning(true);
+            setSplitPlanError(null);
+          }}
+          onBack={() => setStage("input")}
+          onContinue={() => setStage("output")}
+          onDismiss={dismiss}
+        />
+      ) : null,
+    imageFormat: () =>
+      imageSource ? (
+        <ImageFormatSettings
+          source={imageSource}
+          format={imageFormat}
+          quality={imageQuality}
+          background={imageBackground}
+          categoryIcon={selectedAction?.icon}
+          onFormatChange={(format) => {
+            setImageFormat(format);
+            setOutputInfo(null);
+            setOutputError(null);
+          }}
+          onQualityChange={setImageQuality}
+          onBackgroundChange={setImageBackground}
+          onBack={() => setStage("input")}
+          onContinue={() => setStage("output")}
+          onDismiss={dismiss}
+        />
+      ) : null,
+    imageCompression: () =>
+      imageCompressionSource ? (
+        <ImageCompressionSettings
+          source={imageCompressionSource}
+          quality={imageCompressionQuality}
+          categoryIcon={selectedAction?.icon}
+          onQualityChange={setImageCompressionQuality}
+          onBack={() => setStage("input")}
+          onContinue={() => setStage("output")}
+          onDismiss={dismiss}
+        />
+      ) : null,
+    imageResize: () =>
+      imageResizeSource ? (
+        <ImageResizeSettings
+          source={imageResizeSource}
+          mode={imageResizeMode}
+          filter={imageResizeFilter}
+          width={imageResizeWidth}
+          height={imageResizeHeight}
+          keepAspect={imageResizeKeepAspect}
+          cropAlignment={imageResizeCropAlignment}
+          preset={imageResizePreset}
+          plan={imageResizePlan}
+          planError={imageResizePlanError}
+          isPlanning={isPlanningResize}
+          categoryIcon={selectedAction?.icon}
+          onModeChange={updateResizeMode}
+          onFilterChange={setImageResizeFilter}
+          onWidthChange={updateResizeWidth}
+          onHeightChange={updateResizeHeight}
+          onKeepAspectChange={updateResizeKeepAspect}
+          onPresetChange={updateResizePreset}
+          onCropAlignmentChange={setImageResizeCropAlignment}
+          onBack={() => setStage("input")}
+          onContinue={() => setStage("output")}
+          onDismiss={dismiss}
+        />
+      ) : null,
+    pdfCompression: () =>
+      compressSource ? (
+        <CompressionSettings
+          source={compressSource}
+          preset={compressionPreset}
+          categoryIcon={selectedAction?.icon}
+          onPresetChange={(preset) => {
+            setCompressionPreset(preset);
+            setOutputInfo(null);
+            setOutputError(null);
+          }}
+          onBack={() => setStage("input")}
+          onContinue={() => setStage("output")}
+          onDismiss={dismiss}
+        />
+      ) : null,
+    pageSelection: () =>
+      pageSource ? (
+        <PageSelectionSettings
+          source={pageSource}
+          mode={pageSelectionMode ?? "extract"}
+          selection={pageSelection}
+          plan={pagePlan}
+          isPlanning={isPlanningPages}
+          error={pagePlanError}
+          categoryIcon={selectedAction?.icon}
+          onSelectionChange={(value) => {
+            setPageSelection(value);
+            setIsPlanningPages(true);
+            setPagePlanError(null);
+            setOutputInfo(null);
+            setOutputError(null);
+          }}
+          onBack={() => setStage("input")}
+          onContinue={() => setStage("output")}
+          onDismiss={dismiss}
+        />
+      ) : null,
+    rotate: () =>
+      rotateSource ? (
+        <RotatePreview
+          source={rotateSource}
+          selectedPages={rotateSelectedPages}
+          rotations={rotateTurns}
+          categoryIcon={selectedAction?.icon}
+          onTogglePage={toggleRotatePage}
+          onSelectAll={() =>
+            setRotateSelectedPages(
+              new Set(
+                Array.from({ length: rotateSource.pages }, (_, i) => i + 1),
+              ),
+            )
+          }
+          onClearSelection={() => setRotateSelectedPages(new Set())}
+          onRotateSelected={rotateSelectedPagesNow}
+          onBack={() => setStage("input")}
+          onReview={() => setStage("output")}
+          onDismiss={dismiss}
+        />
+      ) : null,
+  };
+  const settingsPanel =
+    activeSettingsKey !== null ? settingsPanels[activeSettingsKey]() : null;
+
+  const outputPanel =
+    stage === "output" &&
+    selectedOperation !== null &&
+    inputSelection !== null &&
+    config !== null ? (
+      <OutputPanel
+        actionId={selectedOperation.id}
+        config={config}
+        category={selectedAction}
+        actionLabel={selectedOperation.label}
+        selection={inputSelection}
+        output={outputInfo}
+        outputDirectory={outputDirectory}
+        isChoosing={isChoosingOutput}
+        isConverting={isConverting}
+        imageSource={imageSource}
+        imageFormat={imageFormat}
+        imageQuality={imageQuality}
+        imageBackground={imageBackground}
+        imageCompressionSource={imageCompressionSource}
+        imageCompressionQuality={imageCompressionQuality}
+        imageResizeSource={imageResizeSource}
+        imageResizePlan={imageResizePlan}
+        compressionPreset={compressionPreset}
+        compressSource={compressSource}
+        pageSelectionMode={pageSelectionMode}
+        pagePlan={pagePlan}
+        rotateSource={rotateSource}
+        rotateTurns={rotateTurns}
+        splitMode={splitMode}
+        splitPlan={splitPlan}
+        progress={operationProgress}
+        result={conversionResult}
+        error={conversionError ?? outputError}
+        resultError={resultActionError}
+        isCancellingOperation={isCancellingOperation}
+        onChooseOutput={() => void chooseOutput()}
+        onConvert={() => void convert()}
+        onCancelOperation={() => void cancelCurrentOperation()}
+        onReveal={() => void runResultAction("reveal_output")}
+        onOpen={() => void runResultAction("open_output")}
+        onOpenFolder={() => void runResultAction("open_output_directory")}
+        onBack={backToReview}
+        onDismiss={dismiss}
+      />
+    ) : null;
 
   return (
     <main
@@ -1397,23 +1522,7 @@ export function MenuWindow() {
           minFiles={minFiles}
           fileNoun={fileNoun}
           continueLabel={continueLabel}
-          isContinuing={
-            isSplit
-              ? isInspectingSplit
-              : isCompress
-                ? isInspectingCompress
-                : isPageSelection
-                  ? isInspectingPages
-                  : isRotate
-                    ? isInspectingRotate
-                    : isImageConvert
-                      ? isInspectingImage
-                      : isImageCompress
-                        ? isInspectingImageCompression
-                        : isImageResize
-                          ? isInspectingImageResize
-                          : false
-          }
+          isContinuing={isContinuing}
           isPicking={isPicking}
           isDropMode={isDropMode}
           isDragActive={isDragActive}
@@ -1421,31 +1530,43 @@ export function MenuWindow() {
           error={pickerError}
           onRemove={(id) => void removeFile(id)}
           onAddMore={() => void openPicker(true)}
-          onAddFolder={() => void openFolderPicker(true)}
+          onAddFolder={
+            config?.picker === "files+folders"
+              ? () => void openFolderPicker(true)
+              : () => {}
+          }
           onReplace={() => void openPicker(false)}
           onClearAll={() => void clearAll()}
           onBack={backToActions}
           onEnterDrop={() => void enterDropMode()}
           onCancelDrop={cancelDropMode}
           onContinue={() => {
-            if (isSplit) {
-              void beginSplitSetup();
-            } else if (isCompress) {
-              void beginCompressionSetup();
-            } else if (isImageConvert) {
-              void beginImageSetup();
-            } else if (isImageCompress) {
-              void beginImageCompressionSetup();
-            } else if (isImageResize) {
-              void beginImageResizeSetup();
-            } else if (isArchiveCreate) {
-              setStage("output");
-            } else if (isPageSelection) {
-              void beginPageSelectionSetup();
-            } else if (isRotate) {
-              void beginRotateSetup();
-            } else {
-              setStage("review");
+            switch (config?.settings) {
+              case "split":
+                void beginSplitSetup();
+                break;
+              case "pdfCompression":
+                void beginCompressionSetup();
+                break;
+              case "imageFormat":
+                void beginImageSetup();
+                break;
+              case "imageCompression":
+                void beginImageCompressionSetup();
+                break;
+              case "imageResize":
+                void beginImageResizeSetup();
+                break;
+              case "pageSelection":
+                void beginPageSelectionSetup();
+                break;
+              case "rotate":
+                void beginRotateSetup();
+                break;
+              default:
+                if (config?.result === "archive") setStage("output");
+                else setStage("review");
+                break;
             }
           }}
           onReorder={(ids) => void reorderFiles(ids)}
@@ -1476,181 +1597,10 @@ export function MenuWindow() {
           onReorder={(ids) => void reorderFiles(ids)}
           onDismiss={dismiss}
         />
-      ) : showConfigure ? (
-        <SplitSettings
-          source={splitSource}
-          mode={splitMode}
-          ranges={splitRanges}
-          plan={splitPlan}
-          isPlanning={isPlanning}
-          error={splitPlanError}
-          categoryIcon={selectedAction?.icon}
-          onModeChange={(mode) => {
-            setSplitMode(mode);
-            setIsPlanning(true);
-            setSplitPlanError(null);
-          }}
-          onRangesChange={(value) => {
-            setSplitRanges(value);
-            setIsPlanning(true);
-            setSplitPlanError(null);
-          }}
-          onBack={() => setStage("input")}
-          onContinue={() => setStage("output")}
-          onDismiss={dismiss}
-        />
-      ) : showImage ? (
-        <ImageFormatSettings
-          source={imageSource}
-          format={imageFormat}
-          quality={imageQuality}
-          background={imageBackground}
-          categoryIcon={selectedAction?.icon}
-          onFormatChange={(format) => {
-            setImageFormat(format);
-            setOutputInfo(null);
-            setOutputError(null);
-          }}
-          onQualityChange={setImageQuality}
-          onBackgroundChange={setImageBackground}
-          onBack={() => setStage("input")}
-          onContinue={() => setStage("output")}
-          onDismiss={dismiss}
-        />
-      ) : showImageCompression ? (
-        <ImageCompressionSettings
-          source={imageCompressionSource}
-          quality={imageCompressionQuality}
-          categoryIcon={selectedAction?.icon}
-          onQualityChange={setImageCompressionQuality}
-          onBack={() => setStage("input")}
-          onContinue={() => setStage("output")}
-          onDismiss={dismiss}
-        />
-      ) : showImageResize ? (
-        <ImageResizeSettings
-          source={imageResizeSource}
-          mode={imageResizeMode}
-          filter={imageResizeFilter}
-          width={imageResizeWidth}
-          height={imageResizeHeight}
-          keepAspect={imageResizeKeepAspect}
-          cropAlignment={imageResizeCropAlignment}
-          preset={imageResizePreset}
-          plan={imageResizePlan}
-          planError={imageResizePlanError}
-          isPlanning={isPlanningResize}
-          categoryIcon={selectedAction?.icon}
-          onModeChange={updateResizeMode}
-          onFilterChange={setImageResizeFilter}
-          onWidthChange={updateResizeWidth}
-          onHeightChange={updateResizeHeight}
-          onKeepAspectChange={updateResizeKeepAspect}
-          onPresetChange={updateResizePreset}
-          onCropAlignmentChange={setImageResizeCropAlignment}
-          onBack={() => setStage("input")}
-          onContinue={() => setStage("output")}
-          onDismiss={dismiss}
-        />
-      ) : showCompression ? (
-        <CompressionSettings
-          source={compressSource}
-          preset={compressionPreset}
-          categoryIcon={selectedAction?.icon}
-          onPresetChange={(preset) => {
-            setCompressionPreset(preset);
-            setOutputInfo(null);
-            setOutputError(null);
-          }}
-          onBack={() => setStage("input")}
-          onContinue={() => setStage("output")}
-          onDismiss={dismiss}
-        />
-      ) : showPages ? (
-        <PageSelectionSettings
-          source={pageSource}
-          mode={pageSelectionMode ?? "extract"}
-          selection={pageSelection}
-          plan={pagePlan}
-          isPlanning={isPlanningPages}
-          error={pagePlanError}
-          categoryIcon={selectedAction?.icon}
-          onSelectionChange={(value) => {
-            setPageSelection(value);
-            setIsPlanningPages(true);
-            setPagePlanError(null);
-            setOutputInfo(null);
-            setOutputError(null);
-          }}
-          onBack={() => setStage("input")}
-          onContinue={() => setStage("output")}
-          onDismiss={dismiss}
-        />
-      ) : showPreview ? (
-        <RotatePreview
-          source={rotateSource}
-          selectedPages={rotateSelectedPages}
-          rotations={rotateTurns}
-          categoryIcon={selectedAction?.icon}
-          onTogglePage={toggleRotatePage}
-          onSelectAll={() =>
-            setRotateSelectedPages(
-              new Set(Array.from({ length: rotateSource.pages }, (_, i) => i + 1)),
-            )
-          }
-          onClearSelection={() => setRotateSelectedPages(new Set())}
-          onRotateSelected={rotateSelectedPagesNow}
-          onBack={() => setStage("input")}
-          onReview={() => setStage("output")}
-          onDismiss={dismiss}
-        />
-      ) : showOutput ? (
-        <OutputPanel
-          category={selectedAction}
-          actionLabel={selectedOperation.label}
-          selection={inputSelection}
-          output={outputInfo}
-          outputDirectory={outputDirectory}
-          isChoosing={isChoosingOutput}
-          isConverting={isConverting}
-          isMerge={isMerge}
-          isSplit={isSplit}
-          isCompress={isCompress}
-          isImageConvert={isImageConvert}
-          isImageCompress={isImageCompress}
-          isImageResize={isImageResize}
-          isArchiveCreate={isArchiveCreate}
-          imageSource={imageSource}
-          imageFormat={imageFormat}
-          imageQuality={imageQuality}
-          imageBackground={imageBackground}
-          imageCompressionSource={imageCompressionSource}
-          imageCompressionQuality={imageCompressionQuality}
-          imageResizeSource={imageResizeSource}
-          imageResizePlan={imageResizePlan}
-          compressionPreset={compressionPreset}
-          compressSource={compressSource}
-          pageSelectionMode={pageSelectionMode}
-          pagePlan={pagePlan}
-          isRotate={isRotate}
-          rotateSource={rotateSource}
-          rotateTurns={rotateTurns}
-          splitMode={splitMode}
-          splitPlan={splitPlan}
-          progress={operationProgress}
-          result={conversionResult}
-          error={conversionError ?? outputError}
-          resultError={resultActionError}
-          isCancellingOperation={isCancellingOperation}
-          onChooseOutput={() => void chooseOutput()}
-          onConvert={() => void convert()}
-          onCancelOperation={() => void cancelCurrentOperation()}
-          onReveal={() => void runResultAction("reveal_output")}
-          onOpen={() => void runResultAction("open_output")}
-          onOpenFolder={() => void runResultAction("open_output_directory")}
-          onBack={backToReview}
-          onDismiss={dismiss}
-        />
+      ) : settingsPanel ? (
+        settingsPanel
+      ) : outputPanel ? (
+        outputPanel
       ) : isOpen ? (
         <>
           <RadialMenu

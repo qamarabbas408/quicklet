@@ -33,6 +33,7 @@ function renderPanel(
   overrides: Partial<React.ComponentProps<typeof OutputPanel>> = {},
 ) {
   const props = {
+    actionId: "images.compress",
     category: null,
     actionLabel: "Compress Image",
     selection: {
@@ -60,13 +61,6 @@ function renderPanel(
     outputDirectory: null,
     isChoosing: false,
     isConverting: false,
-    isMerge: false,
-    isSplit: false,
-    isCompress: false,
-    isImageConvert: false,
-    isImageCompress: true,
-    isImageResize: false,
-    isArchiveCreate: false,
     imageSource: null,
     imageFormat: null,
     imageQuality: 85,
@@ -79,7 +73,6 @@ function renderPanel(
     compressSource: null,
     pageSelectionMode: null,
     pagePlan: null,
-    isRotate: false,
     rotateSource: null,
     rotateTurns: {},
     splitMode: "every" as const,

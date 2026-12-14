@@ -42,6 +42,7 @@ function renderPanel(
   overrides: Partial<React.ComponentProps<typeof OutputPanel>> = {},
 ) {
   const props = {
+    actionId: "images.convert_format",
     category: null,
     actionLabel: "Convert Image",
     selection: {
@@ -66,13 +67,6 @@ function renderPanel(
     outputDirectory: null,
     isChoosing: false,
     isConverting: false,
-    isMerge: false,
-    isSplit: false,
-    isCompress: false,
-    isImageConvert: true,
-    isImageCompress: false,
-    isImageResize: false,
-    isArchiveCreate: false,
     imageSource: source,
     imageFormat: "jpeg" as const,
     imageQuality: 85,
@@ -85,7 +79,6 @@ function renderPanel(
     compressSource: null,
     pageSelectionMode: null,
     pagePlan: null,
-    isRotate: false,
     rotateSource: null,
     rotateTurns: {},
     splitMode: "every" as const,
