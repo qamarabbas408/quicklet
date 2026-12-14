@@ -51,7 +51,7 @@ const PDF_INPUT: InputSpec = InputSpec {
     filter_extensions: &["pdf"],
 };
 
-const ACTIONS: [ActionSpec; 18] = [
+const ACTIONS: &[ActionSpec] = &[
     ActionSpec {
         id: "images.convert_to_pdf",
         category: "images",
