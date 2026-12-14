@@ -6,9 +6,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
-use crate::actions::{accepts_folders, extension_is_allowed, filter_for_action, max_files_for_action};
 #[cfg(test)]
 use crate::actions::{MAX_INPUT_FILES, category_actions};
+use crate::actions::{
+    accepts_folders, extension_is_allowed, filter_for_action, max_files_for_action,
+};
 #[cfg(test)]
 use crate::output::archive_default_name;
 use crate::output::clear_outputs;
@@ -75,7 +77,11 @@ pub(crate) fn action_files(app: &AppHandle, action_id: &str) -> Result<Vec<Input
     Ok(selected_files(&state))
 }
 
-pub(crate) fn single_input_path(app: &AppHandle, action_id: &str, count_error: &str) -> Result<PathBuf, String> {
+pub(crate) fn single_input_path(
+    app: &AppHandle,
+    action_id: &str,
+    count_error: &str,
+) -> Result<PathBuf, String> {
     match action_files(app, action_id)?.as_slice() {
         [file] => Ok(file.path.clone()),
         _ => Err(count_error.to_string()),
@@ -85,7 +91,6 @@ pub(crate) fn single_input_path(app: &AppHandle, action_id: &str, count_error: &
 pub(crate) fn input_paths(files: &[InputFile]) -> Vec<PathBuf> {
     files.iter().map(|file| file.path.clone()).collect()
 }
-
 
 #[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -251,7 +256,9 @@ pub(crate) async fn pick_input_folder(
             .unwrap_or(0);
         let limit = max_files_for_action(&action_id);
         if current_count >= limit {
-            return Err(format!("Maximum of {limit} items reached. Remove an item first."));
+            return Err(format!(
+                "Maximum of {limit} items reached. Remove an item first."
+            ));
         }
     }
 
@@ -712,7 +719,10 @@ mod tests {
             path: std::path::PathBuf::from("photos"),
         }];
         use chrono::TimeZone;
-        let now = chrono::Local.with_ymd_and_hms(2026, 10, 24, 15, 30, 45).single().unwrap();
+        let now = chrono::Local
+            .with_ymd_and_hms(2026, 10, 24, 15, 30, 45)
+            .single()
+            .unwrap();
         assert_eq!(
             super::archive_default_name(&single, now),
             "Quicklet-Create-ZIP-photos-20261024-153045.zip"
@@ -747,13 +757,12 @@ mod tests {
         assert_eq!(outcome.selection.limit_skipped, 1);
 
         let compress_state = super::InputState::default();
-        let compress_outcome =
-            super::ingest_paths(
-                &compress_state,
-                "pdf.compress",
-                vec![first.clone(), second.clone()],
-                false,
-            );
+        let compress_outcome = super::ingest_paths(
+            &compress_state,
+            "pdf.compress",
+            vec![first.clone(), second.clone()],
+            false,
+        );
         assert_eq!(compress_outcome.accepted, 1);
         assert_eq!(compress_outcome.selection.limit, 1);
         assert_eq!(compress_outcome.selection.limit_skipped, 1);

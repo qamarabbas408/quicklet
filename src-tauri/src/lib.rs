@@ -39,7 +39,6 @@ use output::{
     ImageCompressionReport, ImageResizeReport, file_name_and_directory, file_result,
 };
 
-
 pub(crate) const MENU_WINDOW_LABEL: &str = "main";
 const DEFAULT_MENU_SIZE: f64 = 440.0;
 const POSITION_MARGIN_LOGICAL: f64 = 8.0;
@@ -73,7 +72,6 @@ struct ShortcutStatus {
     label: String,
     error: Option<String>,
 }
-
 
 #[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -257,9 +255,6 @@ fn get_menu_status(app: AppHandle) -> ShortcutStatus {
         .unwrap_or_else(|poisoned| poisoned.into_inner().clone())
 }
 
-
-
-
 #[tauri::command]
 fn get_category_actions(category_id: String) -> Vec<ActionInfo> {
     category_actions(&category_id)
@@ -291,9 +286,6 @@ fn start_action(app: AppHandle, action_id: String) -> Result<ActionInfo, String>
 
     Ok(action)
 }
-
-
-
 
 #[tauri::command]
 async fn convert_to_pdf(app: AppHandle) -> Result<ConversionResult, String> {
@@ -418,7 +410,6 @@ fn plan_split(
     split::plan_split(page_count, &stem, mode, &ranges).map_err(|error| error.to_string())
 }
 
-
 #[tauri::command]
 async fn split_pdf(
     app: AppHandle,
@@ -480,7 +471,6 @@ async fn split_pdf(
         archive: None,
     })
 }
-
 
 #[tauri::command]
 async fn inspect_compress_source(app: AppHandle) -> Result<CompressSourceInfo, String> {
@@ -1013,8 +1003,6 @@ async fn rotate_pages(
     Ok(file_result(&output, outcome.pages, outcome.bytes_written))
 }
 
-
-
 pub(crate) fn focus_menu(app: &AppHandle) {
     #[cfg(target_os = "macos")]
     if let Ok(panel) = menu_panel(app) {
@@ -1035,10 +1023,6 @@ pub(crate) fn focus_menu(app: &AppHandle) {
     }
 }
 
-
-
-
-
 pub(crate) fn split_input_path(app: &AppHandle) -> Result<PathBuf, String> {
     single_input_path(app, "pdf.split", "Select exactly one PDF to split.")
 }
@@ -1046,8 +1030,6 @@ pub(crate) fn split_input_path(app: &AppHandle) -> Result<PathBuf, String> {
 fn compress_input_path(app: &AppHandle) -> Result<PathBuf, String> {
     single_input_path(app, "pdf.compress", "Select exactly one PDF to compress.")
 }
-
-
 
 fn menu_window(app: &AppHandle) -> Result<WebviewWindow, String> {
     app.get_webview_window(MENU_WINDOW_LABEL)
@@ -1512,19 +1494,5 @@ mod tests {
 
         assert!(should_hide_on_blur(last_shown_at, false));
     }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 }

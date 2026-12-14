@@ -7,7 +7,9 @@ use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
 use crate::input::{InputFile, InputState, ensure_not_converting};
-use crate::{compress, image_conversion, image_metadata, naming, note_menu_shown, split_input_path};
+use crate::{
+    compress, image_conversion, image_metadata, naming, note_menu_shown, split_input_path,
+};
 
 #[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -226,8 +228,8 @@ fn save_dialog_spec(
         }),
         _ => {
             let compression_preset = if action_id == "pdf.compress" {
-                let preset = preset
-                    .ok_or_else(|| "Choose a compression preset first.".to_string())?;
+                let preset =
+                    preset.ok_or_else(|| "Choose a compression preset first.".to_string())?;
                 Some(
                     compress::CompressionPreset::parse(preset)
                         .ok_or_else(|| "Choose a valid compression preset.".to_string())?,
@@ -471,9 +473,9 @@ pub(crate) fn ensure_extension(path: PathBuf, extension: &str) -> PathBuf {
         .extension()
         .and_then(|current| current.to_str())
         .map(str::to_ascii_lowercase);
-    let matches = current.as_deref().is_some_and(|current| {
-        current == extension || (extension == "jpg" && current == "jpeg")
-    });
+    let matches = current
+        .as_deref()
+        .is_some_and(|current| current == extension || (extension == "jpg" && current == "jpeg"));
 
     if matches {
         path

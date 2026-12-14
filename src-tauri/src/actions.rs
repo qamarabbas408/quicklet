@@ -278,7 +278,9 @@ pub(crate) fn action_input_kind(action_id: &str) -> Option<&'static str> {
     find_spec(action_id).and_then(|spec| spec.input.kind)
 }
 
-pub(crate) fn filter_for_action(action_id: &str) -> Option<(&'static str, &'static [&'static str])> {
+pub(crate) fn filter_for_action(
+    action_id: &str,
+) -> Option<(&'static str, &'static [&'static str])> {
     let spec = find_spec(action_id)?;
     action_input_kind(action_id)?;
     spec.input
